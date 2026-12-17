@@ -84,6 +84,13 @@ ok(r3.items[0].lines.length === 0 && r3.items[0].state === "pending", "a permit 
 const real = (permitStatus) => filterServiceItems([{ nid: "6", label: "Landing permit", status: "RQS" }], { permits: { landing: [{ legPermitNid: 1, number: "136DCA6442/1026", permitStatus, country: { code: "KAZ", name: "Kazakhstan" } }], overflight: [] } }).items[0];
 ok(real("CNF").state === "confirmed" && /Confirmed/.test(real("CNF").lines[0]), "a confirmed permitStatus reads as confirmed", JSON.stringify(real("CNF")));
 ok(real("RQS").state === "pending" && /Requested/.test(real("RQS").lines[0]), "a requested permitStatus reads as requested", JSON.stringify(real("RQS")));
+// a permit number that ends in six digits is the permit's own, not a request number (production, 2026-12-17)
+const six = filterServiceItems([{ nid: "7", label: "Landing permit(s)", status: "CNF", comment: "131748 / x" }], { permits: { landing: [{ number: "ABC123/456789", permitStatus: "CNF", country: { name: "Rigland" } }], overflight: [] } });
+ok(six.items[0].lines[0] === "Rigland · ABC123/456789 · Confirmed" && unfilteredLeaks(six).length === 0, "a permit number ending in six digits shows and is no leak", JSON.stringify(unfilteredLeaks(six)));
+ok(unfilteredLeaks({ ...six, items: [{ ...six.items[0], lines: ["131748 agent"] }] }).length === 1, "a request number on a permit row is still a leak");
+const viaClient = (await import("../digital-wall/lib/client-scope.mjs")).scopePayload;
+const cl = viaClient({ pathname: "/api/flight-services", payload: { filtered: { ...six, items: [...six.items, { key: "x", label: "Fuel", state: "pending", lines: ["131744 / :notes: CALL +992985898989"] }] } }, scope: { switches: ["services"] }, timelineService: {} });
+ok(cl.ok === true && cl.filtered.items[0].lines[0] === "Rigland · ABC123/456789 · Confirmed" && cl.filtered.items[1].lines[0] === "CALL +992985898989", "a client gets the permit number whole and the request number removed", JSON.stringify(cl).slice(0, 300));
 eq(JSON.stringify(filterServiceItems(null)), JSON.stringify({ items: [], notApplicable: [], counts: { confirmed: 0, pending: 0, inProcess: 0 } }), "nothing in, nothing out");
 
 console.log(`\n${fail ? `${fail} FAILED` : "ALL PASSED"} · ${pass} pass`);

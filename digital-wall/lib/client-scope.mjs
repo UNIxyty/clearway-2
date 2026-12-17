@@ -3,7 +3,7 @@
 // as they are and their payloads are cut down here. Outside scope the answer is 404 — never 403, which would confirm
 // a flight exists. Anything not in CLIENT_READS does not exist for a client (404), writes included.
 import { flightInScope, hasSwitch } from "../../lib/clients/scope.mjs";
-import { cleanServiceLine, isHiddenServiceItem, unfilteredLeaks, SERVICE_WORDS, SERVICE_STATE_WORD } from "../../shared/service-status.mjs";
+import { cleanServiceLine, permitLine, isHiddenServiceItem, unfilteredLeaks, SERVICE_WORDS, SERVICE_STATE_WORD } from "../../shared/service-status.mjs";
 
 /** GET paths a client may call, with the switch each needs (null: always, for an approved client). */
 export const CLIENT_READS = {
@@ -151,7 +151,7 @@ export function scopePayload({ pathname, payload, scope, timelineService }) {
       const word = (w, st) => (SERVICE_WORDS.includes(w) ? w : SERVICE_STATE_WORD[st]);   // a fixed vocabulary, never Leon's caption
       const permit = (p) => ({ kind: p?.kind === "overflight" ? "overflight" : "landing", country: p?.country == null ? null : String(p.country), number: p?.number == null ? null : String(p.number), state: state(p?.state), word: word(p?.word, state(p?.state)) });
       const services = {
-        items: (Array.isArray(sv.items) ? sv.items : []).map((i, n) => ({ key: `s${n}`, label: String(i.label ?? ""), state: state(i.state), word: word(i.word, state(i.state)), lines: (Array.isArray(i.lines) ? i.lines : []).map(cleanServiceLine).filter(Boolean), ...(i.where === "ADEP" || i.where === "ADES" ? { where: i.where } : {}), ...(Array.isArray(i.permits) ? { permits: i.permits.map(permit) } : {}) })).filter((i) => i.label && !isHiddenServiceItem(i.label)),
+        items: (Array.isArray(sv.items) ? sv.items : []).map((i, n) => ({ key: `s${n}`, label: String(i.label ?? ""), state: state(i.state), word: word(i.word, state(i.state)), lines: Array.isArray(i.permits) ? i.permits.map(permit).map(permitLine) : (Array.isArray(i.lines) ? i.lines : []).map(cleanServiceLine).filter(Boolean), ...(i.where === "ADEP" || i.where === "ADES" ? { where: i.where } : {}), ...(Array.isArray(i.permits) ? { permits: i.permits.map(permit) } : {}) })).filter((i) => i.label && !isHiddenServiceItem(i.label)),
         notApplicable: (Array.isArray(sv.notApplicable) ? sv.notApplicable : []).map(String).filter((l) => !isHiddenServiceItem(l)),
         counts: { confirmed: 0, pending: 0, inProcess: 0 },
       };

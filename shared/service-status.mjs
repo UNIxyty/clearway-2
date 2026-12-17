@@ -90,7 +90,7 @@ export function normalisePermits(permits) {
   else if (permits && typeof permits === "object") { add("landing", permits.landing ?? permits.landingPermits); add("overflight", permits.overflight ?? permits.overflightPermits); }
   return out;
 }
-const permitLine = (p) => [p.country || "Country not given", p.number || "No number yet", p.state === "na" ? "Not applicable" : p.word].join(" · ");
+export const permitLine = (p) => [p.country || "Country not given", p.number || "No number yet", p.state === "na" ? "Not applicable" : p.word].join(" · ");
 const permitOut = ({ kind, country, number, state, word }) => ({ kind, country, number, state, word });
 
 /**
@@ -136,9 +136,12 @@ export function filterServiceItems(leonChecklist, { permits } = {}) {
 /** What must never be in a filtered result (the feed check and the server's own last look): [problem] or []. */
 export function unfilteredLeaks(result) {
   const bad = [];
+  // a permit row's own line may hold six digits: Leon's permit number (2026-12-17: a real one ends in six digits)
+  const permitLines = new Set();
+  (result?.items ?? []).forEach((i, n) => { const own = new Set((i?.permits ?? []).map(permitLine)); (i?.lines ?? []).forEach((l, m) => { if (own.has(l)) permitLines.add(`services.items[${n}].lines[${m}]`); }); });
   const walk = (v, path) => {
     if (typeof v === "string") {
-      if (/(?<![\dA-Za-z+\-.:])\d{6}(?![\dA-Za-z\-.:])/.test(v) && !/permits\b/.test(path)) bad.push(`${path}: a six-digit number`);
+      if (/(?<![\dA-Za-z+\-.:])\d{6}(?![\dA-Za-z\-.:])/.test(v) && !/permits\b/.test(path) && !permitLines.has(path)) bad.push(`${path}: a six-digit number`);
       if (/:(?:notes?|pax):/i.test(v)) bad.push(`${path}: a note prefix`);
       if (/(^|\.)label$/.test(path) && isHiddenServiceItem(v)) bad.push(`${path}: a hidden item`);
     } else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`));

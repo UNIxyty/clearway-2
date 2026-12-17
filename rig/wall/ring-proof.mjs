@@ -19,8 +19,21 @@ for (const theme of ["light", "dark"]) {
   const page = await ctx.newPage();
   await page.goto(`${DISPLAY}/digital-wall/timeline/`, { waitUntil: "load" });
   await page.waitForSelector("[data-unconfirmed-ring]", { timeout: 40000 }).catch(() => {});
+  // the OPTION flight may stand past the right edge (the mock dates its flights from its own start): bring it into view
+  await page.evaluate(() => document.querySelector("[data-unconfirmed-ring]")?.scrollIntoView({ inline: "center", block: "nearest" })); await page.waitForTimeout(600);
   const rings = await page.evaluate(() => [...document.querySelectorAll("[data-unconfirmed-ring]")].map((el) => { let pill = el; for (let i = 0; i < 4 && pill && !/TST\d{3}/.test(pill.textContent || ""); i++) pill = pill.parentElement; const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return { flight: ((pill?.textContent || "").match(/TST\d{3}/) || ["?"])[0], outline: cs.outline || cs.boxShadow || cs.borderColor, w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.x), y: Math.round(r.y) }; }));
   ok(rings.length >= 1 && rings.some((r) => /TST203/.test(r.flight)), `${theme}: the display draws the unconfirmed ring on the rig's OPTION flight TST203`, JSON.stringify(rings.slice(0, 3)));
+  // 2026-12-13 (Bug Report 9): the ring is at least 3 px and glows (2 px was a hairline on the ops room wall); the ops
+  // wall has its "PERMANENT:" limitations list and its NOTAM sign again (the sign's words when today has one)
+  const wall = await page.evaluate(async () => {
+    const ring = document.querySelector("[data-unconfirmed-ring]"); const cs = ring ? getComputedStyle(ring) : null;
+    const today = await fetch("/digital-wall/api/notam-check/today").then((r) => r.json()).catch(() => ({}));
+    const sign = document.querySelector("[data-wall-notam-sign]");
+    return { ringW: cs ? parseFloat(cs.borderTopWidth) : 0, glow: cs ? cs.boxShadow !== "none" : false, permanent: /PERMANENT:/.test(document.body.innerText), list: document.querySelectorAll("[data-wall-limitations]").length, today: today.sign || "NONE", sign: sign ? sign.getAttribute("data-wall-notam-sign") : null, signText: sign?.textContent || "" };
+  });
+  ok(wall.ringW >= 3 && wall.glow, `${theme}: the ring is 3 px or more, with a glow`, JSON.stringify({ ringW: wall.ringW, glow: wall.glow }));
+  ok(wall.permanent && wall.list === 1, `${theme}: the ops wall's sidebar has the "PERMANENT:" limitations list`, JSON.stringify({ permanent: wall.permanent, list: wall.list }));
+  ok(wall.today === "NONE" ? wall.sign === null : (wall.sign === wall.today && /NOTAM/.test(wall.signText)), `${theme}: the NOTAM sign in the top right says today's state (${wall.today})`, JSON.stringify({ sign: wall.sign, text: wall.signText }));
   await page.screenshot({ path: `${OUT}/ring-display-${theme}.png` });
   const r = rings.find((x) => /TST203/.test(x.flight)) || rings[0];
   if (r) await page.screenshot({ path: `${OUT}/ring-pill-${theme}.png`, clip: { x: Math.max(0, r.x - 24), y: Math.max(0, r.y - 24), width: Math.min(1920, r.w + 48), height: Math.min(300, r.h + 48) } });

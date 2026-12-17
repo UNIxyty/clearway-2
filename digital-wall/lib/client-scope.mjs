@@ -3,6 +3,7 @@
 // as they are and their payloads are cut down here. Outside scope the answer is 404 — never 403, which would confirm
 // a flight exists. Anything not in CLIENT_READS does not exist for a client (404), writes included.
 import { flightInScope, hasSwitch } from "../../lib/clients/scope.mjs";
+import { cleanServiceLine, isHiddenServiceItem, unfilteredLeaks, SERVICE_WORDS, SERVICE_STATE_WORD } from "../../shared/service-status.mjs";
 
 /** GET paths a client may call, with the switch each needs (null: always, for an approved client). */
 export const CLIENT_READS = {
@@ -28,16 +29,18 @@ export const CLIENT_READS = {
   // 2026-11-10: Airports, AIP pages, airport search and Documents are no longer part of a client's world, and their
   // two switches are retired — lib/clients/switches.mjs)
   "/api/geo/coords": "radar",     // lat/lon of the asked airports, for the flight map (data/airport-coords.json)
+  "/api/flight-services": "services", // one of THEIR flights' service status, the filtered list only (2026-12-13; cut in scopePayload)
   "/api/flight-passengers": "passengers", // the names of one of THEIR flights' passengers; "passengers" is the level, not a switch (see clientReadRefusal)
   "/api/timeline/sync-status": "flight_board", // is the feed live (cut to four fields below): every client is told when it is not (2026-11-15; its own switch is retired)
   "/api/client/view": null,       // the look of their own timeline (sizing, colours, font): read here, written by CLIENT_WRITES
+  "/api/phone/prefs": null,       // their own phone settings that follow the account (the Flights list's Day · Week · All, 2026-12-13); answered in the client block
 };
 /**
  * The writes a client may make at the wall (server.mjs handles them in the client block): their own view settings,
  * and the render-error report of their own page (2026-11-13) — one line in the server's log saying which part of the
  * page broke, so it can be fixed; it reads nothing, stores nothing and is answered 204 with no body.
  */
-export const CLIENT_WRITES = { "/api/client/view": ["PUT", "DELETE"], "/api/ui-error": ["POST"] };
+export const CLIENT_WRITES = { "/api/client/view": ["PUT", "DELETE"], "/api/phone/prefs": ["PUT"], "/api/ui-error": ["POST"] };
 
 /** The 404 a client gets for anything that is not theirs. One sentence, the same for a flight and for a page. */
 export const NOT_ON_ACCOUNT = { ok: false, error: "That is not on your account." };
@@ -140,6 +143,24 @@ export function scopePayload({ pathname, payload, scope, timelineService }) {
         .map((a) => (Array.isArray(a.flights) ? { ...clientRow(a), flights: a.flights.filter((f) => flightInScope(scope, f, { oprId: a.oprId, registration: a.registration })).map((f) => clientFlight(f, scope)) } : clientRow(a)));
       return { ...payload, aircraft, totalAircraft: aircraft.length };
     }
+    case "/api/flight-services": {
+      // ONLY the filtered list, rebuilt field by field: Leon's raw rows (`items`: notes, request numbers, group labels,
+      // hidden items) never leave for a client. Fails closed: a result the filter's own leak check faults is not sent.
+      const sv = payload.filtered ?? {};
+      const state = (x) => (["confirmed", "pending", "in_process"].includes(x) ? x : "pending");
+      const word = (w, st) => (SERVICE_WORDS.includes(w) ? w : SERVICE_STATE_WORD[st]);   // a fixed vocabulary, never Leon's caption
+      const permit = (p) => ({ kind: p?.kind === "overflight" ? "overflight" : "landing", country: p?.country == null ? null : String(p.country), number: p?.number == null ? null : String(p.number), state: state(p?.state), word: word(p?.word, state(p?.state)) });
+      const services = {
+        items: (Array.isArray(sv.items) ? sv.items : []).map((i, n) => ({ key: `s${n}`, label: String(i.label ?? ""), state: state(i.state), word: word(i.word, state(i.state)), lines: (Array.isArray(i.lines) ? i.lines : []).map(cleanServiceLine).filter(Boolean), ...(i.where === "ADEP" || i.where === "ADES" ? { where: i.where } : {}), ...(Array.isArray(i.permits) ? { permits: i.permits.map(permit) } : {}) })).filter((i) => i.label && !isHiddenServiceItem(i.label)),
+        notApplicable: (Array.isArray(sv.notApplicable) ? sv.notApplicable : []).map(String).filter((l) => !isHiddenServiceItem(l)),
+        counts: { confirmed: 0, pending: 0, inProcess: 0 },
+      };
+      for (const i of services.items) services.counts[i.state === "confirmed" ? "confirmed" : i.state === "in_process" ? "inProcess" : "pending"] += 1;
+      const leaks = unfilteredLeaks(services);
+      if (leaks.length) { console.error(`[client-scope] service status NOT sent to a client: ${leaks.length} unfiltered part(s) (${leaks[0].replace(/:.*$/, "")})`); return { ok: false, error: "The service status could not be shown. Try again in a minute." }; }
+      const r = payload.filtered?.route ?? {};
+      return { ok: true, filtered: { ...services, route: { adep: r.adep == null ? null : String(r.adep), ades: r.ades == null ? null : String(r.ades) } }, readAt: payload.readAt ?? null };
+    }
     case "/api/timeline/sync-status":
       // is the flight data live, and when was it last brought up to date: the two things a client's page says
       // (2026-11-09); nothing about operators, errors, storage or the cache
@@ -161,6 +182,20 @@ export function flightInfoForClient(found, scope) {
     aip: hasSwitch(scope, "documents"),
     radar: hasSwitch(scope, "radar"),
   };
+}
+
+/**
+ * One airport's weather as a client's (2026-12-14): a list of fields, like the flight. Only with the Weather switch
+ * (server.mjs drops the whole `weather` part without it). The METAR and the TAF as published (rawText, tafText) are
+ * part of it since the client's flight panel shows them with ops' keyword colours; nothing else is new, and a field
+ * the weather entry gains later does not reach a client until it is added here.
+ */
+export const CLIENT_WEATHER_FIELDS = ["category", "station", "windDegrees", "windSpeedKts", "windGustKts", "visibilityMeters", "visibilityMiles", "ceilingFeet", "temperatureC", "dewpointC", "qnhHpa", "humidityPercent", "observed", "rawText", "tafText", "tafFailed", "noData", "error", "fetchedAt"];
+export function clientWeather(w) {
+  if (!w || typeof w !== "object") return w ?? null;
+  const out = {};
+  for (const k of CLIENT_WEATHER_FIELDS) if (k in w && w[k] !== undefined) out[k] = w[k];
+  return out;
 }
 
 /** Which stream events a client's stream carries: flight.changed cut to their keys, nothing about devices, overlays, presence or reports. */

@@ -30,14 +30,20 @@ export async function airport(code) {
 // Offsets and local → UTC live in ../tzdata.mjs: guarded by the tz-data self-test, and refusing ambiguous times.
 export { offsetMinutes, localToUtc, localToUtcChecked } from "../tzdata.mjs";
 
-/** Operator aircraft by registration: { nid, registration, type } or null. */
+/** Leon's weight for an aircraft in kilograms; null when Leon has none (0) or names no unit we know. */
+export const fleetMtowKg = (a) => (!(Number(a?.mtow) > 0) ? null : a.weightUnit === "KG" ? Math.round(a.mtow) : a.weightUnit === "LB" ? Math.round(a.mtow * 0.45359237) : null);
+
+/** Operator aircraft by registration: { nid, registration, type, mtowKg } or null. */
 export async function aircraftByRegistration(reg) {
   const r0 = String(reg ?? "").trim().toUpperCase();
   if (!r0) return null;
   const list = await cached("acft:list", 15 * 60_000, async () => {
-    const r = await leonGraphql(`query{ aircraftList(onlyActive:true){ acftNid registration acftType{ icao } } }`);
+    // MTOW too (Intake v2, 2.4): Aircraft.mtow in the aircraft's own weightUnit. If Leon refuses those two fields the
+    // fleet is read as before: a missing weight must never make every registration unknown.
+    let r = await leonGraphql(`query{ aircraftList(onlyActive:true){ acftNid registration mtow weightUnit acftType{ icao } } }`);
+    if (r.errors) r = await leonGraphql(`query{ aircraftList(onlyActive:true){ acftNid registration acftType{ icao } } }`);
     if (r.errors) throw new Error(`Leon aircraftList: ${r.errors[0]?.message}`);
-    return (r.data?.aircraftList ?? []).map((a) => ({ nid: a.acftNid, registration: a.registration, type: a.acftType?.icao ?? null }));
+    return (r.data?.aircraftList ?? []).map((a) => ({ nid: a.acftNid, registration: a.registration, type: a.acftType?.icao ?? null, mtowKg: fleetMtowKg(a) }));
   });
   const norm = (s) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   return list.find((a) => norm(a.registration) === norm(r0)) ?? null;

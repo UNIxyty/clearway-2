@@ -23,7 +23,7 @@ export type Service = {
   checklistNid: number | null; checklistLabel: string | null; lowConfidence: boolean; checked?: { by: string; at: string } | null;
   added: false | { by: string; at: string };
 };
-export type LeonLegState = { state: "not_sent" | "sending" | "in_leon" | "not_in_leon" | "unknown"; flightNid?: string | null; error?: string | null; at?: string };
+export type LeonLegState = { state: "not_sent" | "sending" | "in_leon" | "not_in_leon" | "unknown"; flightNid?: string | null; tripNumber?: string | null; error?: string | null; at?: string };
 export type TzOptions = { stdClock: string; staClock: string; utc: { std: string | null; sta: string | null; departsInMin: number | null }; local: { std: string | null; sta: string | null; departsInMin: number | null }; offsets: ({ icao: string; off: number } | null)[] } | null;
 export type Leg = {
   index: number; direction: "inbound" | "outbound" | "ferry" | "added" | null; removed: false | { by: string; at: string }; added: false | { by: string; at: string };
@@ -32,10 +32,10 @@ export type Leg = {
 };
 export type Stage = { name: string; state: "done" | "prog" | "wait" | "fail" | "part" | "hold" | "skip" | "none"; at: string | null; doneAt?: string | null; ms: number | null; note: string | null; email?: string | null };
 export type AttachmentRole = { id: string | null; name: string; bytes: number; type: string; pages: number | null; inline: boolean; role: "request" | "supporting" | "noise" | "unreadable"; kind: string; why: string; read: boolean; byCode: boolean; override: { by: string | null; at: string } | null; personal: boolean; url: string | null; locked?: string };
-export type Duplicate = { error?: string; matches: { leg: number; why: string; leon: { nid: number; flightNo: string; std: string; sta: string; adep: string; ades: string; registration: string | null; created: string; tripNumber: string | null } }[]; ours: { id: string; reference: string; status: string }[]; rows: { field: string; mine: string; theirs: string; differs: boolean }[]; leonIds: number[]; created: string | null; tripNumber: string | null };
+export type Duplicate = { error?: string; matches: { leg: number; why: string; leon: { nid: number; flightNo: string; std: string; sta: string; adep: string; ades: string; registration: string | null; created: string; tripNumber: string | null } }[]; ours: { id: string; reference: string; status: string }[]; rows: { field: string; mine: string; theirs: string; differs: boolean }[]; leonIds: number[]; leonTrips?: (string | null)[]; created: string | null; tripNumber: string | null };
 export type ChecklistItem = { defNid: number; label: string; decision: "provide" | "to_confirm" | "note"; statusId: string; statusCaption: string; note: string | null; services?: string[]; serviceId?: string };
 export type ChecklistResult = ChecklistItem & { leg: number; filled: boolean; reason: string | null; wasOnFlight?: boolean };
-export type Write = { leg: number; state: LeonLegState["state"]; flightNid: string | null; tripNid: string | null; error: string | null; httpStatus: number | null; ms: number | null; at: string; updatedAt: string; by: string | null; resolvedBy: string | null; checklist: ChecklistResult[] | null; payload: Record<string, unknown> | null };
+export type Write = { leg: number; state: LeonLegState["state"]; flightNid: string | null; tripNid: string | null; tripNumber?: string | null; error: string | null; httpStatus: number | null; ms: number | null; at: string; updatedAt: string; by: string | null; resolvedBy: string | null; checklist: ChecklistResult[] | null; payload: Record<string, unknown> | null };
 // A leg's passengers (Leon's text passenger list) or crew (the flight's OPS notes, never an assignment): counts only.
 /** A passenger whose name and date of birth match a Leon contact holding another passport: a person decides. Countries and expiry dates only, never a number. */
 export type PassportAsk = { key: string; row: number; contactNid: number; leon: { country: string | null; expires: string | null; passports: number }; request: { country: string | null; expires: string | null } };
@@ -55,7 +55,7 @@ export type RequestDetail = {
     // E1: the question to ops and its answer (tokens are hashes; never shown).
     // Type 1: the provider cancelled a flight we know (cancel.mjs). legs = what Leon held when it arrived.
     cancellation?: { receivedAt: string; messageId: string; matchedBy: string; uidDiffers: boolean; case: string;
-      legs?: { index: number; flightNid: string; std: string | null; departed: boolean; alreadyCancelled: boolean }[];
+      legs?: { index: number; flightNid: string; tripNumber?: string | null; std: string | null; departed: boolean; alreadyCancelled: boolean }[];
       approval?: { askedAt: string; deadlineAt: string; to: string[]; answer: { value: "yes" | "no"; by: string; at: string; how: string } | null; expiredNoted?: string } | null;
       outcome?: { at: string; by: string; legs: { index: number; flightNid: string; state: string; error?: string; already?: boolean }[] } | null } | null;
     approval?: { askedAt: string; deadlineAt: string; to: string[]; answer: { value: "yes" | "no"; by: string; at: string; how: string } | null; late?: { at: string; value: string; by: string; how: string }[] } | null;
@@ -70,13 +70,43 @@ export type RequestDetail = {
   emails: { id: string; kind: string; subject: string; at: string; to: string[]; delivery: string | null }[];
   people: { hasPersonal: boolean; count?: number; legs: Record<string, { crew: number; pax: number }> };
   retention: { days: number };
+  v2?: V2Page | null;
 };
+// ── Flight Intake v2 (2026-12-13) ──
+export type SourceRow = { leg: number; key: string; label: string; email: string | null; file: string | null };
+export type SourceFile = { id: string | null; name: string; kind: string | null; state: "main" | "matches" | "discrepancy" | "not_compared"; differences: number; rows: SourceRow[]; canUse: boolean; why: string | null };
+export type AircraftSide = { value: string | number | null; source: "request" | "leon_fleet" | "none"; label?: string; check: AircraftCheck | null };
+export type AircraftCheck = { field: "type" | "mtow"; request: string; leon: string; state: "open" | "confirmed"; chosen: "request" | "leon" | null; hint?: string | null };
+export type V2Page = {
+  sources: { main: { kind: "email" | "attachment"; id: string | null; name: string }; switched: { name: string; by: string; at: string; changed: { leg: number; key: string; label: string; from: string | null; to: string | null }[] } | null; files: SourceFile[] };
+  aircraft: Record<string, { known: boolean; type: AircraftSide; mtow: AircraftSide; checks: AircraftCheck[]; blocking: boolean; remarks: string[] }>;
+  flightTypes: Record<string, { value: string | null; said: string | null; raw: string | null; edited: { was: string; by: string; at: string } | null }>;
+  flightTypeOptions: string[];
+  emailRead: { by: string; at: string; how: "opened" | "said" }[];
+};
+// The Leon side (docs/intake-v2-api.md)
+export type V2State = { writes: boolean; sandbox: boolean; operator: string };
+export type CatalogueService = { nid: number; label: string; shortLabel?: string | null; section?: string | null; where: "adep" | "ades" | null; permit: "landing" | "overflight" | null };
+export type V2Catalogue = { operator: string; readAt: string | null; stale: boolean; services: CatalogueService[]; permitTypes: string[] };
+export type SvcChoice = { kind: "service"; nid: number; where: "adep" | "ades" | null } | { kind: "permit"; permitType: "landing" | "overflight"; country: string | null } | { kind: "none" };
+export type SvcSuggestion = { kind: "service"; nid: number; label: string; where: "adep" | "ades" | null; confidence: number; level: "high" | "medium" | "low" } | { kind: "permit"; permitType: "landing" | "overflight"; country: { code: string; name: string } | null; confidence: number; level: "high" | "medium" | "low" };
+export type SvcItem = { key: string; words: string; source: "request" | "added"; suggestion: SvcSuggestion | null; alternatives: { nid: number; label: string; where: "adep" | "ades" | null; confidence: number }[]; choice: SvcChoice | null; needsChoice: boolean; why: string | null };
+export type V2Services = { catalogueReadAt: string | null; legs: { legIndex: number; adep: string | null; ades: string | null; items: SvcItem[] }[]; blocking: number };
+export type V2Candidate = { id: string; strong: boolean; conflicts: string[]; agrees: Record<"dateOfBirth" | "passportNumber" | "passportExpiry" | "nationality", "same" | "differs" | "unknown">; masked: { name: string; dateOfBirth: string | null; passport: string | null; nationality: string | null; passportExpiry?: string | null; lastUsed?: string | null } };
+export type V2PersonChoice = { use: string; posNid?: number } | { addNew: true; trigram?: string; homebase?: string; posNid?: number } | { skip: true };
+export type V2Position = { posNid: number; name: string };
+export type V2Person = { row: number; kind: "pax" | "crew"; decision: "same_person" | "choose" | "add_new"; selected: string | null; reason: string; candidates: V2Candidate[]; addNew: { allowed: boolean; optional: boolean; needs?: string[]; why?: string | null }; position?: V2Position | null; needsPosition?: boolean; choice: V2PersonChoice | null };
+export type V2People = { legs: { legIndex: number; toChoose: number; blocking: boolean; people: V2Person[]; positions?: V2Position[] }[] };
+export type V2Change = { key: string; label: string; kind: "value" | "people" | "services"; from?: string | null; to?: string | null; added?: string[] | number; removed?: string[] | number; stays?: { label: string; why: string }[] | number; created?: number; moved?: number };
+export type V2Match = { ref: string; by: "leon_id" | "registration_route_time"; tripNumber: string | null; name: string; hoursApart: number | null; flightNo: string | null; std: string | null; sta: string | null; adep: string | null; ades: string | null; registration: string | null; changes: V2Change[]; nothing: boolean; waiting?: { pax: number; crew: number } | null; partial?: string | null };
+export type V2Matches = { legs: { legIndex: number; matches: V2Match[] }[] };
+export type V2ResultLeg = { legIndex: number; mode: "create" | "update"; name: string; at: string; flight: { state: string; error: string | null }; services: { key: string; label: string; landed: boolean; error: string | null }[]; permits: { key: string; permitType: string; country: string; landed: boolean; number: string | null; status: string | null; error: string | null }[]; people?: { crew?: { assigned?: number; wanted?: number; removed?: number; created?: number; waiting?: number; stays?: number; error?: string | null } | null; pax?: { sent?: number; wanted?: number; reused?: number; created?: number; waiting?: number; error?: string | null } | null } | null; removed?: { label: string; gone: boolean; error: string | null }[]; stays?: { label: string; why: string }[]; notLanded: string[]; notification?: { state: string; words: string } };
 export type ListRow = { id: string; type: "handling" | "scheduled"; statusKey: UiStatusKey; statusLabel: string; from: string; reference: string; referenceBuilt: boolean; route: string; firstStd: string | null; legs: { removed: boolean; state: "in" | "not" | "unknown" | "none" | "removed" }[]; stage: string; updatedAt: string; needsAttention: boolean };
 export type Person = { idx?: number; surname?: string; given?: string; splitHow?: "edited" | "comma" | "declared" | "undeclared" | "single"; splitBy?: string | null; splitSaid?: string | null; id?: string | null; added?: { by: string; at: string } | null; role: string | null; salutation?: string | null; sex?: string | null; name: string | null; dob: string | null; nationality: string | null; passport: string | null; expiry: string | null; source: string | null; copied: boolean };
 export type People = { legs: { leg: number; crew: Person[]; pax: Person[] }[]; purged: boolean; masked: boolean; canReveal?: boolean; nameOrder?: { said: string | null; order: "given_first" | "surname_first" | null } | null; revealedBy?: string; at?: string };
 export type Confirmation = { token: string; status: string; expiresAt: string; summary: string };
 export type Prepared = { ok: true; runsAs?: string; confirmation: Confirmation; resend: boolean; warnings: string[]; legs: { index: number; payload: Record<string, unknown>; people?: { pax: { people: number; count: number; undeclaredSplits?: number } | null; crew: { people: number; count: string | null } | null }; note?: string; checklist: ChecklistItem[]; skipped: { serviceId: string; name: string; why: string }[] }[]; edited: { leg: number; label: string; value: string }[]; notChecked: { leg: number; label: string; value: string }[]; tripStatus: string };
-export type SendResult = { legs: { index: number; state: "in_leon" | "not_in_leon" | "unknown" | "not_sent"; flightNid?: string; tripNid?: string; error?: string; field?: string | null; ms?: number; already?: boolean; people?: PeopleOutcome[] }[]; checklist: { items: ChecklistResult[]; filled: number; total: number; statusesLeftToOps?: boolean }; by: string; at: string; status: string; email: { kind: string; ok: boolean; mode: string; error: string | null } };
+export type SendResult = { legs: { index: number; state: "in_leon" | "not_in_leon" | "unknown" | "not_sent"; flightNid?: string; tripNid?: string; tripNumber?: string | null; error?: string; field?: string | null; ms?: number; already?: boolean; people?: PeopleOutcome[] }[]; checklist: { items: ChecklistResult[]; filled: number; total: number; statusesLeftToOps?: boolean }; by: string; at: string; status: string; email: { kind: string; ok: boolean; mode: string; error: string | null } };
 
 // Mailbox
 export type MailStatus = "waiting" | "processed" | "not_recognised" | "failed" | "reply" | "ignored" | "sent";
@@ -99,7 +129,7 @@ export class ApiError extends Error { status: number; blockers?: string[]; const
 async function call<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const r = await fetch(`${AGENT_BASE}${path}`, { credentials: "same-origin", cache: "no-store", ...init, ...(init?.json !== undefined ? { method: init.method ?? "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(init.json) } : {}) });
   const j = await r.json().catch(() => null);
-  if (!r.ok || j?.ok === false) throw new ApiError(r.status, j?.message ?? `The server answered ${r.status}.`, j?.blockers);
+  if (!r.ok || j?.ok === false) throw new ApiError(r.status, j?.message ?? j?.error ?? `The server answered ${r.status}.`, j?.blockers);
   return j as T;
 }
 export const intakeApi = {
@@ -108,6 +138,20 @@ export const intakeApi = {
   detail: (id: string) => call<RequestDetail>(`/api/intake/requests/${id}`),
   /** The request's one original email, masked, logged (intake.requests.email) — not the mailbox. */
   email: (id: string) => call<{ body: MailBody }>(`/api/intake/requests/${id}/email`),
+  emailHtml: (id: string) => call<{ body: MailBody }>(`/api/intake/requests/${id}/email?mode=html`),
+  // Flight Intake v2, the Leon side (docs/intake-v2-api.md). A route the service does not have yet answers 404: the page says so.
+  v2State: () => call<V2State>("/api/intake/v2/state"),
+  v2Catalogue: () => call<V2Catalogue>("/api/intake/v2/catalogue"),
+  v2Countries: (q: string) => call<{ countries: { code: string; name: string }[] }>(`/api/intake/v2/countries?q=${encodeURIComponent(q)}`),
+  v2Services: (id: string) => call<V2Services>(`/api/intake/requests/${id}/v2/services`),
+  v2ServicesPut: (id: string, body: unknown) => call<V2Services>(`/api/intake/requests/${id}/v2/services`, { method: "PUT", json: body }),
+  v2People: (id: string) => call<V2People>(`/api/intake/requests/${id}/v2/people`),
+  v2PeoplePut: (id: string, body: unknown) => call<V2People>(`/api/intake/requests/${id}/v2/people`, { method: "PUT", json: body }),
+  v2Matches: (id: string) => call<V2Matches>(`/api/intake/requests/${id}/v2/leon-matches`),
+  v2UpdatePrepare: (id: string, legs: { legIndex: number; ref: string; removeOtherCrew?: boolean }[]) => call<{ confirmation: Confirmation; legs: { legIndex: number; name: string; changes: V2Change[] }[] }>(`/api/intake/requests/${id}/v2/update/prepare`, { json: { legs } }),
+  v2UpdateConfirm: (token: string) => call<{ accepted: boolean }>(`/api/intake/v2/update/${token}/confirm`, { json: {} }),
+  v2UpdateStatus: (token: string) => call<{ status: "running" | "done" | "failed"; result?: { legs?: V2ResultLeg[] } | V2ResultLeg[] }>(`/api/intake/v2/update/${token}`),
+  v2Result: (id: string) => call<{ legs: V2ResultLeg[] }>(`/api/intake/requests/${id}/v2/result`),
   lookup: (id: string) => call<RequestDetail>(`/api/intake/requests/${id}/lookup`, { json: {} }),
   approve: (id: string) => call<RequestDetail>(`/api/intake/requests/${id}/approve`, { json: {} }),
   decline: (id: string) => call<RequestDetail>(`/api/intake/requests/${id}/decline`, { json: {} }),
@@ -125,7 +169,7 @@ export const intakeApi = {
   confirm: (token: string) => call<{ accepted: true; requestId: string; already?: boolean }>(`/api/intake/send/${token}/confirm`, { json: {} }),
   sendStatus: (token: string) => call<{ status: string; result: SendResult | null }>(`/api/intake/send/${token}`),
   cancel: (token: string) => call<{ ok: true }>(`/api/intake/send/${token}/cancel`, { json: {} }),
-  resolveLeg: (id: string, leg: number, action: "check" | "not_in_leon") => call<RequestDetail & { outcome: { found?: boolean; message?: string; flightNid?: string } }>(`/api/intake/requests/${id}/legs/${leg}/${action}`, { json: {} }),
+  resolveLeg: (id: string, leg: number, action: "check" | "not_in_leon") => call<RequestDetail & { outcome: { found?: boolean; message?: string; flightNid?: string; tripNumber?: string | null } }>(`/api/intake/requests/${id}/legs/${leg}/${action}`, { json: {} }),
   definitions: () => call<{ definitions: { nid: number; label: string; section: string }[] }>("/api/intake/checklist-definitions"),
 };
 export const mailboxApi = {

@@ -12,7 +12,14 @@ A client never sees **Important notices, Limitations or CAA details**, anywhere:
 notification or a line of text. The same goes for the other things that are for the ops room only: service status, the
 NOTAM check, the OPS checklist, internal notes, who checked what, and every staff action or setting.
 
-- **Four switches are left** in Admin › Clients: Flight board (always on), Weather, NOTAM information and Flight radar.
+- **Service status is a switch again since 2026-12-13**, under a new key (`services`), off for every client until
+  ops turn it on. The wall answers a client's `/api/flight-services` with the filtered list only
+  (`shared/service-status.mjs`, cut again in `digital-wall/lib/client-scope.mjs`): labels, one of three states,
+  cleaned lines, permits by country, number and status. Never Leon's raw rows, a note, a six-digit request number
+  or a hidden item. The old `service_status` key (the sync line) stays retired and does not turn it on.
+- **The aircraft picker in Admin › Clients lists each operator's whole Leon fleet** (the wall's `/api/fleet`, staff
+  only), not only the aircraft with flights in the wall's window.
+- **Four switches were left on 2026-11-15** in Admin › Clients: Flight board (always on), Weather, NOTAM information and Flight radar.
   The passenger level is set apart from them.
 - **Seven switches are retired** (`lib/clients/switches.mjs`, `retired: true`): Limitations, Important notices, CAA
   details, Service status and NOTAM check status on 2026-11-15; Documents and Airport & AIP search on 2026-11-10. They

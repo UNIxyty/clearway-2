@@ -10,6 +10,10 @@ import { STATUS_WORD, statusSentence, fetchPassengers } from './clientApi';
 import { prepareNotams } from '../../../shared/notam-parse.mjs';
 import { notamCardHtml } from '../../../shared/notam-card.mjs';
 import '../../../shared/notam-card.css';
+import '../../../shared/wx-keywords.css';
+import { wxHtml } from '../../../shared/wx-keywords.mjs';
+import WxText from '../components/WxText';
+import ServiceStatus from '../components/ServiceStatus';
 import Icon from './clientIcons';
 
 const SW = { scheduled: 'var(--tl-scheduled)', delayed: 'var(--tl-delayed)', ctot: 'var(--tl-ctot)', airborne: 'var(--tl-flying)', arrived: 'var(--tl-arrived)', cancelled: 'transparent' };
@@ -64,17 +68,24 @@ function Weather({ icao, role, w }) {
   return (
     <div className="cwc-wx" data-card="weather">
       <div className="cwc-wx-head"><span className="cwc-icao">{icao}</span>{w.category && <span className={`cwc-cat is-${CAT_TOKEN[w.category] || 'neutral'}`}>{w.category}</span>}<span className="cwc-role">{role}</span>{obs && <span className="cwc-obs">obs {obs}Z</span>}</div>
-      <div className="cwc-wx-grid">{rows.map(([k, val]) => <span key={k}><span className="cwc-k">{k}</span><span className="cwc-v">{val}</span></span>)}</div>
+      <div className="cwc-wx-grid">{rows.map(([k, val]) => <span key={k}><span className="cwc-k">{k}</span><span className="cwc-v">{k === 'Wind' ? <WxText text={val} /> : val}</span></span>)}</div>
+      {/* the METAR and the TAF as published, with ops' keyword colours (design "Ops Changes Dec" 02, 2026-12-13) */}
+      {[['METAR', w.rawText, 'metar'], ['TAF', w.tafText, 'taf']].filter(([, text]) => text).map(([label, text, kind]) => (
+        <div key={label} className="cwc-wx-raw" data-wx-raw={kind}><span className="cwc-wx-raw-k">{label}</span><WxText text={text} kind={kind} className="cwc-wx-raw-v" /></div>
+      ))}
     </div>
   );
 }
 
+// ops' keyword colours on the NOTAM text: trigger words in the alert categories' shipped colours (a client cannot read
+// ops' live rules), weather words in the weather colours (shared/wx-keywords.mjs)
+const NOTAM_COLOURS = (text) => wxHtml(text, { kind: 'notam' });
 function Notams({ icao, payload }) {
   const prepared = useMemo(() => (payload?.ok ? prepareNotams(payload.data?.notams || payload.notams || []) : null), [payload]);
   if (!payload) return null;
   if (!payload.ok) return <p className="cwc-muted">NOTAMs for {icao} could not be read right now.</p>;
   if (!prepared.items.length) return <p className="cwc-muted">No NOTAMs in force at {icao}.</p>;
-  return <div className="cwc-notams" data-notams={icao} dangerouslySetInnerHTML={{ __html: prepared.items.map((it) => notamCardHtml(it.fields)).join('') + (prepared.unparsed ? `<p class="cw-nc-note">${prepared.unparsed} shown as received.</p>` : '') }} />;
+  return <div className="cwc-notams" data-notams={icao} dangerouslySetInnerHTML={{ __html: prepared.items.map((it) => notamCardHtml(it.fields, { highlight: NOTAM_COLOURS })).join('') + (prepared.unparsed ? `<p class="cw-nc-note">${prepared.unparsed} shown as received.</p>` : '') }} />;
 }
 
 function Passengers({ p }) {
@@ -94,6 +105,9 @@ function Passengers({ p }) {
     </div>
   );
 }
+
+// the client surface's colours for the shared service status piece (it names none of its own): the portal's tokens
+const SERVICE_TONE = { text: 'var(--cw-text)', body: 'var(--cw-text-body)', muted: 'var(--cw-text-muted)', faint: 'var(--cw-text-muted)', line: 'var(--cw-divider)', ok: 'var(--cw-success-text)', warn: 'var(--cw-warning-text)', bad: 'var(--cw-danger-text)', mono: "'IBM Plex Mono', monospace" };
 
 /** The body: the same sections on a desk panel and a phone page. `p` is the pill's flight record (timelineApi.mapFlight). */
 export default function ClientFlightBody({ p, me, names = {}, info, extraTop = null, afterTop = null }) {
@@ -129,6 +143,8 @@ export default function ClientFlightBody({ p, me, names = {}, info, extraTop = n
       {!canc && on('notams') && info.state === 'ok' && (
         <section data-section="notams"><h3>NOTAMs for this flight</h3><Notams icao={p.dep} payload={info.data?.notams?.dep} /><Notams icao={p.arr} payload={info.data?.notams?.arr} /></section>
       )}
+      {/* Service status (2026-12-13): only with the client's Service status switch, and only the server's filtered list */}
+      {!canc && on('services') && <section data-section="services"><h3>Service status</h3><ServiceStatus flightNid={p.flightNid} oprId={p.oprId} tone={SERVICE_TONE} /></section>}
       {paxOn && <section data-section="passengers"><h3>Passengers{Number.isFinite(p.passengerCount) ? ` · ${p.passengerCount}` : ''}</h3><Passengers p={p} /></section>}
     </div>
   );

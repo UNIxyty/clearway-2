@@ -76,13 +76,13 @@ type FeedFlight = Record<string, unknown>;
 type FeedAircraft = { oprId?: unknown; registration?: unknown; flights?: FeedFlight[] };
 type Fleet = { operators: number; shown: number; granted: number; next: string };
 /** The departure time the wall shows (shared/wall-facts.mjs flightTimes, the departure half): T/O; else the later of
- *  CTOT and ETD (an ETD over 30 min before the schedule is a leftover and ignored); else STD. Times over 48 h from the
+ *  CTOT and ETD (an earlier ETD counts too; only one over 12 h before the schedule is a leftover and ignored); else STD. Times over 48 h from the
  *  schedule are not used. */
 function depMs(f: FeedFlight): number {
   const std = msOf(f.startTimeUTC);
   const sane = (v: unknown) => { const ms = msOf(v); return Number.isFinite(ms) && Math.abs(ms - std) <= 48 * 3600_000 ? ms : null; };
   const to = sane(f.takeOffUTC); if (to != null) return to;
-  const etd0 = sane(f.etd) ?? std; const etd = etd0 < std - 30 * 60_000 ? std : etd0;
+  const etd0 = sane(f.etd) ?? std; const etd = etd0 < std - 12 * 3600_000 ? std : etd0;   // shared/wall-facts.mjs EARLY_ETD_LEFTOVER_MS
   const ctot = sane(f.ctotUTC);
   return ctot != null || etd !== std ? Math.max(ctot ?? -Infinity, etd) : std;
 }

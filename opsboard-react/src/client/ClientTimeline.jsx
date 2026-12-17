@@ -45,7 +45,7 @@ export default function ClientTimeline({ aircraft, windowStartUtc, windowEndUtc,
           mvtThresholdMin={Number.POSITIVE_INFINITY}
           showUnconfirmedRing={false}
           autoFitRows={settings?.autoFitRows === true}
-          showWxLegend={weatherOn}
+          showWxLegend={weatherOn} showLimitations={false}
           onPillTap={onPillTap}
         />
         {children}

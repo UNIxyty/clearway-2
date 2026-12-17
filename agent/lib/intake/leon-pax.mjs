@@ -4,7 +4,8 @@
 // Settled by the probe on a real flight (agent/scripts/leon-pax-probe.mjs, 2026-10-08):
 //   - phonebook.personCreate takes the contact and its passport in ONE call; every field stored as sent: countries ISO-3
 //     (Country.code), dates YYYY-MM-DD, gender MALE / FEMALE / UNKNOWN, given name and surname separate.
-//   - passengerList.addPassengersToList REPLACES the flight's list: every passenger of a leg goes in ONE call, never a loop.
+//   - passengerList.addPassengersToList ADDS to the flight's list (Leon's sandbox, 2026-12-16; it used to replace it, so
+//     an update takes off whoever is left over with removePassengersFromList and checks the list, whichever it does): every passenger of a leg goes in ONE call, never a loop.
 //   - contacts and the TEXT tab do not coexist (contacts set isDataSourceText false and clear the text): the request's own
 //     list is recorded in the flight's OPS notes instead (leon-people.mjs passengerBlockFor, part of the create).
 //   - Leon's contact searches (contactByWildcardForDuplicationList, contactByWildcard, passengerByWildcard, contactsByFilter)
@@ -34,6 +35,7 @@ import { createHash, createHmac } from "node:crypto";
 import { rest } from "../knowledge/retrieval.mjs";
 import { audit } from "../store.mjs";
 import { leonGraphql, leonOperator } from "./leon-client.mjs";
+import { sameName } from "./v2/person-match.mjs";
 import { personalTokens, scrubString } from "./personal.mjs";
 
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
@@ -130,6 +132,7 @@ const Q = {
   // apidoc.leonsoftware.com: personUpdate(person: PhonebookPersonUpdateInput!) — personNid plus the same documents
   // input as create (passportList: PhonebookPassportCreateInput, nid optional). Used only on a person's "renewal".
   update: `mutation($p:PhonebookPersonUpdateInput!){ phonebook { personUpdate(person:$p){ ... on NonNullContactValue { value { ${CONTACT_FIELDS} } } ... on ErrorList { errorList { message category } } } } }`,
+  off: `mutation($f:FlightNid!,$c:[ContactNid]){ passengerList { removePassengersFromList(flightNid:$f, passengerContactList:$c){ count passengerContactList{ contact{ contactNid } } } } }`,
   list: `mutation($f:FlightNid!,$l:[PassengerContactInput!]){ passengerList { addPassengersToList(flightNid:$f, passengerContactList:$l){ count realCount isDataSourceContact passengerContactList { contact { contactNid } } } } }`,
 };
 export const LEON_PAX_DOCUMENTS = Q;
@@ -176,6 +179,14 @@ async function resolve(plan, { requestId, leg, flightNid, row, user, tokens, dec
   const withPassport = !!(plan.passport && issuing);
   const hmac = withPassport ? passportHmac(plan.passport, issuing) : null;
 
+  // 0. Intake v2: the person chose this contact on the page (decisions.__v2people is only there with the v2 flag on).
+  const v2c = decisions?.__v2people?.[`pax:${row}`] ?? null;
+  if (v2c?.use) {
+    const [c] = await contactsByNids([Number(String(v2c.use).replace(/^c:/, ""))]);
+    if (!c) return { failed: "the person chosen on the page is no longer in Leon — choose again" };
+    const pp = (withPassport ? c.passportList.find((p) => p.number.toUpperCase().replace(/[\s-]+/g, "") === plan.passport.toUpperCase()) : null) ?? c.passportList[0] ?? null;
+    return { contactNid: c.contactNid, passportNid: pp?.passportNid ?? null, how: "found", differs: differences(c, plan, nat, pp), notes };
+  }
   // 1. Our mapping.
   if (hmac) {
     const m = await mapped(hmac, issuing);
@@ -219,6 +230,9 @@ async function resolve(plan, { requestId, leg, flightNid, row, user, tokens, dec
       // "different": a new contact for this passport (step 3), as if the name had not matched.
     }
   }
+  // Intake v2: never a duplicate by itself. Leon has people under this name and the person has not said "add as new".
+  if (decisions?.__v2people && !v2c?.addNew && cands.some((c) => sameName({ given: plan.given, surname: plan.surname }, { given: c.name, surname: c.surname })))
+    return { failed: "Leon already has people with this name — choose one on the page, or choose Add as new" };
   // 3. A new contact, recorded before the call.
   const person = {
     name: plan.given, surname: plan.surname, knownAs: `${plan.given} ${plan.surname}`,
@@ -285,7 +299,9 @@ async function addPassport(c, plan, { issuing, nat, hmac, requestId, leg, flight
  *   notes: [{row, notes}], failed: [{row, reason}], asks: [{key, row, contactNid, leon: {country, expires, passports}, request: {country, expires}}], renewed, error? }
  * `decisions` = the request's review.passportDecisions ({ [askKey]: { decision: 'renewal'|'different', by, at } }).
  */
-export async function writeLegPax({ requestId, leg, flightNid, pax, nameOrder, user, people, decisions = {} }) {
+// `attemptKey` (an update of an existing flight): the log keeps one row per request, leg and list, so without it a list
+// that was sent before would count as sent, although the flight may hold another list by now.
+export async function writeLegPax({ requestId, leg, flightNid, pax, nameOrder, user, people, decisions = {}, attemptKey = null }) {
   if (!pax.length) return { kind: "pax", state: "none", people: 0 };
   const tokens = personalTokens(people ?? pax);
   const plans = pax.map((p) => contactPlan(p, nameOrder));
@@ -297,7 +313,7 @@ export async function writeLegPax({ requestId, leg, flightNid, pax, nameOrder, u
   const failed = resolved.filter((x) => x.failed).map((x) => ({ row: x.row, reason: x.failed }));
   const summary = { people: pax.length, created: resolved.filter((x) => x.how === "created").length, reused: resolved.filter((x) => x.how === "mapped" || x.how === "found" || x.how === "renewed").length, renewed: resolved.filter((x) => x.how === "renewed").length,
     differs: resolved.filter((x) => x.differs?.length).map((x) => ({ row: x.row, fields: x.differs })), notes: resolved.filter((x) => x.notes?.length).map((x) => ({ row: x.row, notes: x.notes })), failed, asks: resolved.filter((x) => x.ask).map((x) => x.ask) };
-  const listKey = sha(`list:${resolved.map((x) => `${x.contactNid ?? "-"}/${x.passportNid ?? "-"}`).join(",")}`);
+  const listKey = sha(`list:${resolved.map((x) => `${x.contactNid ?? "-"}/${x.passportNid ?? "-"}`).join(",")}${attemptKey ? `|${attemptKey}` : ""}`);
   if (failed.length) {
     // Nothing goes to the flight: a partial list looks right and is not.
     const error = `${failed.map((f) => `passenger ${f.row} of ${pax.length}: ${f.reason}`).join("; ")}. Nothing was written to the flight's passenger list.`;
@@ -305,16 +321,29 @@ export async function writeLegPax({ requestId, leg, flightNid, pax, nameOrder, u
     await audit({ kind: "intake.leon_pax_not_sent", userId: user.userId, userEmail: user.email, toolName: "intake.leon_send", toolArgs: { requestId, leg: leg.index }, toolResult: { people: pax.length, failedRows: failed.map((f) => f.row), created: summary.created, reused: summary.reused }, success: false, error: `${failed.length} passenger(s) could not be resolved`, confirmationStatus: "confirmed" }).catch(() => {});
     return { kind: "pax", state: "not_in_leon", ...summary, error };
   }
-  // The leg's whole list, in one call (it replaces whatever the flight held).
+  // The leg's whole list, in one call.
   const list = resolved.map((x) => ({ contactNid: Number(x.contactNid), ...(x.passportNid ? { departurePassportNid: Number(x.passportNid), arrivalPassportNid: Number(x.passportNid) } : {}) }));
   const { row: att, fresh } = await attempt({ request_id: requestId, leg_index: leg.index, kind: "pax", leon_flight_nid: String(flightNid), content_sha256: listKey, people_count: pax.length, state: "sending", sent_by_email: user.email, detail: summary });
   if (!fresh) return att?.state === "in_leon" ? { kind: "pax", state: "in_leon", ...summary, already: true } : { kind: "pax", state: "unknown", ...summary, error: "An earlier write of this exact list is unfinished or its result is unknown. Nothing was sent again; check the flight in Leon." };
   const t0 = Date.now(); let r = null, thrown = null;
   try { r = await leonGraphql(Q.list, { f: Number(flightNid), l: list }, timeout()); } catch (e) { thrown = e; }
   const ms = Date.now() - t0;
-  const got = r?.data?.passengerList?.addPassengersToList;
+  let got = r?.data?.passengerList?.addPassengersToList, exact = true;
+  // An update: the confirmed list is the whole list. Whoever Leon still holds beyond it is taken off, after the new
+  // people are on (so a failure never empties the flight), and only an exact list counts as in Leon.
+  if (attemptKey && got && !r.errors?.length) {
+    const on = (g) => [...new Set((g?.passengerContactList ?? []).map((x) => Number(x.contact?.contactNid)))];
+    const want = new Set(list.map((x) => x.contactNid)); const extra = on(got).filter((n) => !want.has(n));
+    if (extra.length) {
+      let d = null; try { d = await leonGraphql(Q.off, { f: Number(flightNid), c: extra }, timeout()); } catch (e) { thrown = e; }
+      const left = d?.data?.passengerList?.removePassengersFromList;
+      if (left && !d.errors?.length) got = left;
+      else if (d?.errors?.length) { r = d; got = null; } else { r = d; got = null; }
+    }
+    exact = !!got && on(got).length === want.size && on(got).every((n) => want.has(n));
+  }
   let o;
-  if (got && !r.errors?.length && (got.passengerContactList ?? []).length === list.length) o = { kind: "pax", state: "in_leon", ...summary };
+  if (got && !r.errors?.length && exact && (got.passengerContactList ?? []).length === list.length) o = { kind: "pax", state: "in_leon", ...summary };
   else if (got && !r.errors?.length) o = { kind: "pax", state: "not_in_leon", ...summary, error: `Leon answered with ${(got.passengerContactList ?? []).length} passengers on the flight, not ${list.length}. Check the flight in Leon.` };
   else if (!thrown && r && r.httpStatus < 500 && r.errors?.length) o = { kind: "pax", state: "not_in_leon", ...summary, error: `Leon: ${scrubString(String(r.errors[0].message), tokens).replace(/got invalid value "[^"]*"/g, "got an invalid value").slice(0, 200)}. Nothing was written to the flight's passenger list.` };
   else o = { kind: "pax", state: "unknown", ...summary, error: thrown ? `Leon did not answer (${/abort|timeout/i.test(String(thrown.message)) ? "timed out" : "no response"})` : `Leon answered HTTP ${r?.httpStatus} without confirming` };

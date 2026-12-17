@@ -22,6 +22,7 @@ import ColoursCard from '../../components/console/ColoursCard';
 import FontCard from '../../components/console/FontCard';
 import { resolveWallFont } from '../../theme/wallFont';
 import { parseNotam, validityText } from '../../../../shared/notam-parse.mjs';
+import WxText from '../../components/WxText';
 
 export { STAFF_PAGES };
 
@@ -212,7 +213,7 @@ function airportSub(a) {
 }
 
 const LINE = { fontSize: 13, lineHeight: 1.5, color: c('t2'), overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' };
-function NotamItem({ n }) {
+function NotamItem({ n, dark = true }) {
   const f = n?.fields?.id !== undefined ? n.fields : parseNotam(n);
   const groups = (n.matches || []).map((m) => m.group).filter(Boolean);
   const line = (key, value, style) => (value ? <div style={{ display: 'flex', gap: 8, minWidth: 0 }}><span style={{ ...MONO, flex: 'none', width: 20, fontSize: 13, color: c('t4') }}>{key})</span><span style={{ ...LINE, flex: 1, minWidth: 0, ...style }}>{value}</span></div> : null);
@@ -224,12 +225,12 @@ function NotamItem({ n }) {
       </div>
       {groups.length ? <div data-notam-flags="" style={{ ...MONO, fontSize: 13, color: c('warn'), overflowWrap: 'anywhere' }}>Flagged: {groups.join(' · ')}</div> : null}
       {n.inWindow === false ? <div style={{ fontSize: 13, color: c('t3') }}>Not in force while the flights are there.</div> : null}
-      {f.parsed === false ? <div style={{ ...MONO, ...LINE }}>{f.raw || n.condition || n.text || ''}</div> : (
+      {f.parsed === false ? <div style={{ ...MONO, ...LINE }}><WxText text={f.raw || n.condition || n.text || ''} kind="notam" dark={dark} /></div> : (
         <>
           {line('Q', f.q, { ...MONO, color: c('t4') })}
           {line('A', f.a, MONO)}
           {line('D', f.d)}
-          {line('E', f.e, { fontSize: 16, lineHeight: 1.45, color: c('t1') })}
+          {line('E', f.e ? <WxText text={f.e} kind="notam" dark={dark} /> : '', { fontSize: 16, lineHeight: 1.45, color: c('t1') })}
           {line('F', f.f, MONO)}
           {line('G', f.g, MONO)}
         </>
@@ -238,7 +239,7 @@ function NotamItem({ n }) {
   );
 }
 
-function NotamSheet({ airport, can, onClose, onState }) {
+function NotamSheet({ airport, can, onClose, onState, dark = true }) {
   const [busy, setBusy] = useState(''); const [note, setNote] = useState(null); const [showAll, setShowAll] = useState(false);
   const alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const flagged = airport.filtered || []; const all = airport.all || [];
@@ -280,7 +281,7 @@ function NotamSheet({ airport, can, onClose, onState }) {
       {airport.error ? <Msg title="The NOTAM fetch failed" body="Nothing could be read for this airport in this round." data-notam-error="" /> : null}
       {!airport.error && all.length === 0 ? <Msg title="No NOTAMs returned" body="The source gave no NOTAMs for this airport." data-notam-none="" /> : null}
       {!airport.error && all.length > 0 && flagged.length === 0 ? <div style={{ padding: '10px 16px', fontSize: 13, color: c('t3'), borderBottom: `1px solid ${c('l1')}` }}>None is flagged by the alert filter. All {all.length} are below.</div> : null}
-      {list.map((n, i) => <NotamItem key={`${n.number || 'n'}-${i}`} n={n} />)}
+      {list.map((n, i) => <NotamItem key={`${n.number || 'n'}-${i}`} n={n} dark={dark} />)}
     </Sheet>
   );
 }
@@ -335,7 +336,7 @@ function NotamPage({ ctx }) {
           </>
         )}
       </Page>
-      {openAirport ? <NotamSheet key={openAirport.icao} airport={openAirport} can={can} onClose={() => setOpen(null)} onState={load.set} /> : null}
+      {openAirport ? <NotamSheet key={openAirport.icao} airport={openAirport} can={can} onClose={() => setOpen(null)} onState={load.set} dark={ctx.resolvedTheme !== 'light'} /> : null}
     </>
   );
 }
@@ -620,8 +621,8 @@ const MORE_WALL = [
   { k: 'wall-settings', label: 'Wall settings', icon: 'monitor' },
   { k: 'service-status', label: 'Service status', icon: 'list-checks' },
   { k: 'notifications', label: 'Notifications', icon: 'bell' },
-  { k: 'settings', label: 'Phone settings', icon: 'smartphone' },
 ];
+// (v4: Phone settings and Profile left More: Settings is in the rail's menu, and the password is in its Account part)
 const MORE_PORTAL = [
   { k: 'users', label: 'Users', icon: 'users', href: '/m/users' },
   { k: 'maintenance', label: 'Maintenance', icon: 'wrench', href: '/m/maintenance' },
@@ -629,7 +630,6 @@ const MORE_PORTAL = [
   { k: 'intake', label: 'Flight intake', icon: 'inbox', href: '/m/intake' },
   { k: 'mailbox', label: 'Mailbox', icon: 'mail', href: '/m/mailbox' },
   { k: 'airport', label: 'Airport search', icon: 'search', href: '/m/airport' },
-  { k: 'profile', label: 'Profile', icon: 'circle-user', href: '/m/profile' },
   { k: 'webhooks', label: 'Webhooks', icon: 'webhook', href: '/digital-wall/console/webhooks', sub: 'A desk page' },
 ];
 const OPEN_REPORT = new Set(['untouched', 'under_process']);

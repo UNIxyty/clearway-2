@@ -68,6 +68,9 @@ export const isEstimatedState = (status, estimated) => estimated === true && (st
  * schedule. Any instant more than 48 h from its scheduled anchor is unusable (stale epoch bugs once produced
  * -29645850 min deltas). Returns null when the flight has no usable STD/STA.
  */
+/** An ETD this far before the schedule (and no take-off) is a leftover of re-planning, not a moved departure. */
+export const EARLY_ETD_LEFTOVER_MS = 12 * 3600_000;
+
 export function flightTimes(flight) {
   const stdMs = toDate(flight.startTimeUTC)?.getTime();
   const staMs = toDate(flight.endTimeUTC)?.getTime();
@@ -82,9 +85,13 @@ export function flightTimes(flight) {
   const etdMs = sane(flight.etd, stdMs) ?? stdMs;
   const etaMs = sane(flight.eta, staMs) ?? staMs;
 
-  // Stale-estimate guard (bug report 2, item 4): a flight-watch ETD more than 30 min BEFORE the schedule on a
-  // not-yet-departed flight is almost always a leftover from re-planning. Real early departures show through T/O.
-  const etdEffMs = toMs == null && etdMs < stdMs - 30 * 60_000 ? stdMs : etdMs;
+  // An EARLIER ETD is shown like a later one (Bug Report 9, 2026-12-13). Leon keeps the schedule in startTimeUTC and
+  // puts the moved time in flightWatch.etd, so a departure moved from 16:00 to 15:00 arrives here as STD 16:00,
+  // ETD 15:00. The old guard (bug report 2, item 4) took any ETD over 30 min before the schedule for a leftover of
+  // re-planning and showed the STD until take-off: VPC003 and ELI30B stood an hour late on the wall. On production's
+  // cache (2,900 flights) every ETD over 30 min early was real (the take-off followed it). Only an ETD more than
+  // EARLY_ETD_LEFTOVER_MS before the schedule is still taken for a leftover.
+  const etdEffMs = toMs == null && etdMs < stdMs - EARLY_ETD_LEFTOVER_MS ? stdMs : etdMs;
 
   let depKind;
   let depDisplayMs;

@@ -204,6 +204,7 @@ export default function Board({ aircraft = [], limitations = [], windowStartUtc,
   scrollToMs = null,            // client day switching (2026-11-10): when this changes, the view scrolls so this instant sits where "now" normally does
   onViewRange = null,           // reports the visible time range on every scroll ({ startMs, endMs }), for a parent's day label
   showWxLegend = true,          // the sidebar's WX AGENDA legend; a client without the Weather switch gets no weather colours, so no legend for them (2026-11-15)
+  showLimitations = true,       // the sidebar's "PERMANENT:" limitations list (back on the ops wall 2026-12-13, ops' Bug Report 9); a client never sees it: ClientTimeline turns it off
 }) {
   // Resolved wall colour tokens — every colour on the board derives from
   // these (chromeFor/legend*/aogStylesFor bridge the shipped odd shades).
@@ -216,6 +217,9 @@ export default function Board({ aircraft = [], limitations = [], windowStartUtc,
   // Retractable info tab (bug report item 1): one open at a time so the
   // board stays clean; auto-collapses after 3 min of being left open.
   const [openInfoId, setOpenInfoId] = useState(null);
+  // Bug report 3 item 2: sidebar limitation rows expand their description
+  // in place (retractable, collapsed by default).
+  const [openLimId, setOpenLimId] = useState(null);
   useEffect(() => {
     if (!openInfoId) return undefined;
     const timer = setTimeout(() => setOpenInfoId(null), 180_000);
@@ -785,9 +789,32 @@ export default function Board({ aircraft = [], limitations = [], windowStartUtc,
           ))}
         </div>
 
-        {/* The "PERMANENT:" limitations list that stood here was removed on 2026-11-10 (bug report 8, part 1F): display only.
-            The limitations store, their matching to flights, the markers on pills and the flight detail all stay. The
-            sidebar ends with the two agendas; nothing keeps the empty space (s.leftPanel has no fixed height for it). */}
+{/* The "PERMANENT:" limitations list: removed on 2026-11-10 (bug report 8, part 1F), back on 2026-12-13 at ops'
+            request (Bug Report 9), as it was. Ops only (showLimitations). */}
+        {showLimitations && <div style={{ ...s.panelTitle, marginTop: 18 }}>PERMANENT:</div>}
+        {showLimitations && (
+        <div className="cw-lim-scroll" style={s.limList} data-wall-limitations="">
+          {allLims.length === 0 && <div style={s.limEmpty}>None active</div>}
+          {/* Titles ONLY (bug report 2 item 5) — the full description lives
+              in the flight's retractable tab. */}
+          {allLims.map((l, i) => (
+            <div key={l.id}>
+              <div
+                style={{ ...s.limTitleRow, cursor: 'pointer' }}
+                onClick={() => setOpenLimId((prev) => (prev === l.id ? null : l.id))}
+                title="Show description"
+              >
+                <span style={{ ...s.limBadgeNum, borderColor: chrome.limNumBorder, color: chrome.limNum }}>{i + 1}</span>
+                <span style={s.limTitle}>{l.title}</span>
+                <span style={{ marginLeft: 'auto', color: chrome.sidebarMuted, fontSize: szSide(11) }}>{openLimId === l.id ? '▴' : '▾'}</span>
+              </div>
+              {openLimId === l.id && (l.description || l.body) && (
+                <div style={s.limDescTab}>{l.description || l.body}</div>
+              )}
+            </div>
+          ))}
+        </div>
+        )}
       </div>
       )}
 

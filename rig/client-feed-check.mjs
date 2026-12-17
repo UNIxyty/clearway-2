@@ -17,8 +17,9 @@
 import { chromium } from "playwright";
 import fs from "node:fs";
 import { settled } from "./lib/settle.mjs";
-import { CLIENT_FLIGHT_FIELDS, CLIENT_FLIGHT_SWITCH_FIELDS, CLIENT_FLIGHT_NEVER, NOT_ON_ACCOUNT } from "../digital-wall/lib/client-scope.mjs";
+import { CLIENT_FLIGHT_FIELDS, CLIENT_FLIGHT_SWITCH_FIELDS, CLIENT_FLIGHT_NEVER, CLIENT_WEATHER_FIELDS, NOT_ON_ACCOUNT } from "../digital-wall/lib/client-scope.mjs";
 import { isNeverPath } from "./lib/bundle-sweep.mjs";
+import { unfilteredLeaks, isHiddenServiceItem } from "../shared/service-status.mjs";
 
 const SB = process.env.NEXT_PUBLIC_SUPABASE_URL, ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, SVC = process.env.SUPABASE_SERVICE_ROLE_KEY;
 if (!/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(String(SB))) { console.error("Refused: the rig's local Supabase only."); process.exit(2); }
@@ -155,6 +156,7 @@ try {
   const info = await wall(c, `/api/flight-info?flightNid=${target.flight.flightNid}&oprId=${encodeURIComponent(target.oprId)}`);
   const infoExtra = Object.keys(info.json?.flight ?? {}).filter((k) => !FLIGHT.has(k));
   ok(info.status === 200 && infoExtra.length === 0 && !info.text.includes(TAG) && !("portalConfigured" in (info.json ?? {})) && Object.keys(info.json?.aircraft ?? {}).every((k) => ROW.has(k)), "one flight opened: the same listed fields, no notes, and of the aircraft only what names it", infoExtra.join(" "));
+  ok(!("weather" in (info.json ?? {})) && !/"rawText"|"tafText"|\bMETAR\b|\bTAF\b/.test(info.text), "one flight opened without the Weather switch: no weather part, and no METAR or TAF text (rawText, tafText) anywhere in the answer", Object.keys(info.json ?? {}).join(","));
   await walkReads("fewest switches");
   await retiredReads("fewest switches");
   { // is the feed live: every client is told (under the flight board since 2026-11-15), as four plain facts
@@ -180,16 +182,58 @@ try {
   { const co = await wall(c, "/api/geo/coords?icao=EVRA"); ok(co.status === 200 && co.json?.ok === true && Number.isFinite(co.json?.coords?.EVRA?.lat), "/api/geo/coords?icao=EVRA: 200 with the radar switch on, the airport's position for the map", `${co.status} ${JSON.stringify(co.json?.coords?.EVRA ?? null)}`); }
   {
     const me = await fetch(`${B}/api/client/me`, { headers: { cookie: cookieOf(c) } }).then((r) => r.json()).catch(() => null);
-    ok(JSON.stringify(me?.switches ?? null) === JSON.stringify(ACTIVE), "their own standing with every old switch on the row: the four active ones only", (me?.switches ?? []).join(","));
+    ok(JSON.stringify(me?.switches ?? null) === JSON.stringify(ACTIVE.filter((k) => k !== "services")), "their own standing with every old switch on the row: the four it names that exist; the old service_status key does not turn Service status on", (me?.switches ?? []).join(","));
   }
   recs = await feedOf(c);
   x = extra(recs);
   ok(recs.length >= 1 && x.row.length === 0 && x.fl.length === 0 && recs.every((r) => !("limitations" in r.flight) && !("notamCheck" in r)), "every switch on: a flight is still the listed fields (with the weather category now), no limitations key, no NOTAM check state", `record: ${x.row.join(" ") || "—"} · flight: ${x.fl.join(" ") || "—"}`);
+  { // the METAR and the TAF as published (rawText, tafText) come ONLY with the Weather switch, inside a weather part that
+    // is a list of fields; the answer gains no other part (2026-12-14)
+    const infoOn = await wall(c, `/api/flight-info?flightNid=${target.flight.flightNid}&oprId=${encodeURIComponent(target.oprId)}`);
+    const top = Object.keys(infoOn.json ?? {}).filter((k) => !["ok", "flight", "aircraft", "notams", "weather"].includes(k));
+    const wxKeys = ["dep", "arr"].flatMap((side) => Object.keys(infoOn.json?.weather?.[side] ?? {}));
+    const wxExtra = [...new Set(wxKeys.filter((k) => !CLIENT_WEATHER_FIELDS.includes(k)))];
+    ok(infoOn.status === 200 && top.length === 0 && Object.keys(infoOn.json?.weather ?? {}).sort().join(",") === "arr,dep", "one flight opened with every switch: the answer is ok, flight, aircraft, notams, weather and nothing else", `${infoOn.status} ${top.join(",")}`);
+    ok(wxExtra.length === 0 && CLIENT_WEATHER_FIELDS.includes("rawText") && CLIENT_WEATHER_FIELDS.includes("tafText"), "with the Weather switch each airport's weather is the listed fields (the METAR and TAF text among them) and nothing else", wxExtra.join(",") || `${wxKeys.length} keys`);
+    await setSwitches(["flight_board", "notams", "radar"]);
+    const infoNoWx = await wall(c, `/api/flight-info?flightNid=${target.flight.flightNid}&oprId=${encodeURIComponent(target.oprId)}`);
+    ok(infoNoWx.status === 200 && !("weather" in (infoNoWx.json ?? {})) && !/"rawText"|"tafText"/.test(infoNoWx.text), "every other switch on, Weather off: no weather part, no rawText, no tafText", Object.keys(infoNoWx.json ?? {}).join(","));
+    await setSwitches(["flight_board", "weather", "notams", "radar", "limitations", "important", "caa", "service_status", "notam_check_status"]);
+  }
   const everything = await walkReads("every switch");
   await retiredReads("every switch, the retired ones on the row");
   ok(!/rig-access-admin|confirmedBy|addedBy|updatedBy|"match"/.test(everything), "nothing the client is sent names who in ops wrote or confirmed a note, or what it is matched on");
   const st = await wall(c, "/api/timeline/sync-status");
   ok(st.status === 200 && Object.keys(st.json ?? {}).every((k) => ["ok", "lastSyncTimestamp", "healthy", "live", "updatedAt"].includes(k)) && typeof st.json?.live === "boolean", "/api/timeline/sync-status with every switch: the same four facts; the old Service status switch adds nothing", Object.keys(st.json ?? {}).join(" "));
+  // ── 4b. Service status (2026-12-13): a switch again, under the new key "services", off unless ops turn it on. When
+  // on, the client is sent ONLY the list the shared filter makes (shared/service-status.mjs): never Leon's raw rows,
+  // a note, a request number (exactly six digits), a ":notes:" prefix, a hidden item or a Leon group label ──
+  {
+    const sv = `/api/flight-services?flightNid=${target.flight.flightNid}&oprId=${encodeURIComponent(target.oprId)}`;
+    const off = await wall(c, sv);
+    ok(off.status === 404 && /not on your account/i.test(off.text), "service status with the switch off (the old service_status key on the row): 404, not on your account", `${off.status} ${off.text.slice(0, 60)}`);
+    await setSwitches(["flight_board", "weather", "notams", "radar", "services", "limitations", "important", "caa", "service_status", "notam_check_status"]);
+    const staffSv = await wall(admin, sv);
+    const rawKeys = ["comment", "section", "caption", "nid", "status"];
+    ok(staffSv.status === 200 && Array.isArray(staffSv.json?.items) && staffSv.json.items.length > 0 && staffSv.json.items.some((i) => rawKeys.some((k) => k in i)) && staffSv.json?.filtered && Array.isArray(staffSv.json.filtered.items), "control: staff's read of the same flight carries Leon's raw rows and the filtered list beside them", `${staffSv.status} ${staffSv.json?.items?.length ?? "-"} raw`);
+    const on = await wall(c, sv);
+    const svc = on.json?.filtered ?? {};
+    ok(on.status === 200 && Object.keys(on.json ?? {}).sort().join(",") === "filtered,ok,readAt" && Object.keys(svc).sort().join(",") === "counts,items,notApplicable,route", "service status with the switch on: 200, and the answer is the filtered list only (no raw `items`)", `${on.status} ${Object.keys(on.json ?? {}).join(",")} | ${Object.keys(svc).join(",")}`);
+    const ITEM = new Set(["key", "label", "state", "word", "lines", "where", "permits"]);
+    const itemExtra = [...new Set((svc.items ?? []).flatMap((i) => Object.keys(i).filter((k) => !ITEM.has(k))))];
+    ok((svc.items ?? []).length > 0 && itemExtra.length === 0 && (svc.items ?? []).every((i) => ["confirmed", "pending", "in_process"].includes(i.state) && Array.isArray(i.lines) && !/^\d+$/.test(String(i.key))), "every item is a label, one of three states and cleaned lines: no Leon id, status id, caption, comment or group label", itemExtra.join(",") || `${(svc.items ?? []).length} items`);
+    const leaks = unfilteredLeaks(svc);
+    ok(leaks.length === 0, "nothing unfiltered reaches the client: no six-digit number, no note prefix, no hidden item, no raw checklist key", leaks.slice(0, 3).join(" · "));
+    ok(![...(svc.items ?? []).map((i) => i.label), ...(svc.notApplicable ?? [])].some(isHiddenServiceItem), "none of the ten hidden items is listed, nor among the not-applicable ones");
+    const total = (svc.counts?.confirmed ?? 0) + (svc.counts?.pending ?? 0) + (svc.counts?.inProcess ?? 0);
+    ok(total === (svc.items ?? []).length, "the counts are of the listed items only (not applicable and hidden ones do not count)", `${total} vs ${(svc.items ?? []).length}`);
+    const rawWords = (staffSv.json?.items ?? []).map((i) => String(i.section ?? "")).filter((w) => w.length > 2);
+    ok(!rawWords.some((w) => new RegExp(`"section"|"${w}"\\s*:`).test(on.text)), "no Leon group label is in the client's answer");
+    const notTheirSv = await wall(c, "/api/flight-services?flightNid=999999999&oprId=cwy-cwy");
+    ok(notTheirSv.status === 404 && /not on your account/i.test(notTheirSv.text), "service status of a flight that is not theirs: 404, not on your account", `${notTheirSv.status}`);
+    ok((await wall(c, "/api/fleet")).status === 404, "the whole-fleet list (Admin › Clients' picker) is not a client's: 404");
+    await setSwitches(["flight_board", "weather", "notams", "radar", "limitations", "important", "caa", "service_status", "notam_check_status"]);
+  }
   { // the stream: its first events for this client are flight changes cut to their keys, and nothing of the never-list
     const ac = new AbortController(); let text = "";
     try {

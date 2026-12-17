@@ -181,10 +181,19 @@ geometry per the NEWEST ops mockups (this reverses the report-2
   (EET = STA − STD), so a delayed flight keeps its real duration.
 - No trailing tail; arrival differences show only through the signed
   label deltas (`T/O 13:22 +22`, `LDG 15:35 +5`; early = green negative).
-- Stale-estimate guard: a flight-watch ETD >30 min BEFORE STD on a
-  not-departed flight is treated as re-planning residue and ignored
-  (the 'ETD 07:00 −120' backwards-hatch case); real early departures
-  come through T/O, which is actual data and always wins.
+- An EARLIER ETD is shown (2026-12-13, Bug Report 9): Leon keeps the schedule
+  in startTimeUTC and the moved time in flightWatch.etd, so a departure moved
+  from 16:00 to 15:00 is STD 16:00 / ETD 15:00 and the pill reads
+  `ETD 15:00 −60`. Until then any ETD >30 min before STD on a not-departed
+  flight was ignored as re-planning residue (bug report 2 item 4), which
+  left VPC003 and ELI30B an hour late on the wall. Only an ETD more than
+  12 h before STD is still treated as residue (shared/wall-facts.mjs
+  EARLY_ETD_LEFTOVER_MS).
+- A flight never leaves the window on an estimate alone (2026-12-13): with
+  no ATA the window's end is the LATER of ETA and STA, and with no ATD its
+  start is the EARLIER of ETD and STD (leon-sync.mjs flightVisibleInWindow).
+  A not-departed flight whose ETD/ETA moved earlier used to drop off the
+  wall `postLandingHours` after the early ETA, before its own STD.
 
 ## Window visibility (bug report 3 items 5+8)
 

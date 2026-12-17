@@ -49,7 +49,7 @@ export async function check({ base, accounts: [client], ok }) {
   const me = await ask("/api/client/me", { who: client }); let meJson = {}; try { meJson = JSON.parse(me.text); } catch { /* judged below */ }
   ok(me.st === 200 && meJson.ok === true && meJson.status === "approved" && Array.isArray(meJson.switches), "client: their own standing answers (approved, their switches)", `${me.st} · ${meJson.switches?.length ?? 0} switches`);
   // four switches since 2026-11-15 (flight board, weather, NOTAMs, radar); the check client holds every one there is
-  ok(Array.isArray(meJson.switches) && meJson.switches.length === 4 && JSON.stringify(meJson.switches) === JSON.stringify(CLIENT_SWITCHES), "client: every switch there is, and there are four", `${meJson.switches?.length ?? 0} of ${CLIENT_SWITCHES.length} switches`);
+  ok(Array.isArray(meJson.switches) && meJson.switches.length === 5 && JSON.stringify(meJson.switches) === JSON.stringify(CLIENT_SWITCHES), "client: every switch there is, and there are five", `${meJson.switches?.length ?? 0} of ${CLIENT_SWITCHES.length} switches`);
   const from = encodeURIComponent(new Date(Date.now() - 2 * 3600e3).toISOString()), to = encodeURIComponent(new Date(Date.now() + 7 * 86400e3).toISOString());
   const feed = await ask(`/digital-wall/api/flights/normalized?window=all-cached&limit=500&from=${from}&to=${to}`, { who: client }); let n = -1; try { n = (JSON.parse(feed.text).flights ?? []).length; } catch { /* judged below */ }
   ok(feed.st === 200 && n === 0, "client: the wall's feed answers, cut to their scope (this one matches nothing: 0 flights)", `${feed.st} · ${n} flights`);
@@ -58,7 +58,8 @@ export async function check({ base, accounts: [client], ok }) {
   // no client page names the ops room's notes or services (2026-11-15): Limitations, Important notices, CAA / authority
   // contacts, Notes, service status, the NOTAM check — in its words (the HTML with scripts and styles taken out) or in
   // its markers. Counts only.
-  const OPS_WORDS = /\b(Limitations?|Important notices?|CAA|Authority contacts|Notes|Service status|NOTAM check)\b/g;
+  // ("Service status" left this list on 2026-12-13: it is a client switch again, shown only through the shared filter)
+  const OPS_WORDS = /\b(Limitations?|Important notices?|CAA|Authority contacts|Notes|NOTAM check)\b/g;
   const OPS_MARKS = /data-(card|section)="(limitations|important|caa)"|data-notes\b|data-open-notes|data-service-row|data-open-limits/g;
   const visible = (html) => html.replace(/<script\b[\s\S]*?<\/script>/gi, " ").replace(/<style\b[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ");
   const opsHits = [];

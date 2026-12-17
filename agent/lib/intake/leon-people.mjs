@@ -19,6 +19,7 @@
 // do the audit rows. A row still 'sending' after a restart becomes 'unknown'; nothing is retried automatically.
 import { createHash } from "node:crypto";
 import { rest } from "../knowledge/retrieval.mjs";
+import { v2Writes } from "./v2/leon/flag.mjs";
 import { audit } from "../store.mjs";
 import { leonGraphql } from "./leon-client.mjs";
 import { personalTokens, scrubString } from "./personal.mjs";
@@ -133,7 +134,10 @@ export function payloadForLog(payload, crew, paxBlock = null) {
 /** One created leg's passengers into Leon's passenger database (leon-pax.mjs); its crew went with the create. */
 export async function writeLegPeople({ requestId, leg, flightNid, people, nameOrder = null, user }) {
   // A person's passport decisions (renewed passport, or another person) live on the request and hold for every leg.
-  const decisions = (await rest(`intake_requests?select=review&id=eq.${requestId}`).catch(() => []))?.[0]?.review?.passportDecisions ?? {};
+  const review = (await rest(`intake_requests?select=review&id=eq.${requestId}`).catch(() => []))?.[0]?.review ?? {};
+  // Intake v2 (flag INTAKE_V2_LEON_WRITES, off by default): the person's choice per passenger (this one in Leon / add as
+  // new) rides with the passport decisions; with the flag off the key is absent and the write is as before.
+  const decisions = { ...(review.passportDecisions ?? {}), ...(v2Writes() ? { __v2people: review.v2?.people?.[leg.index] ?? {} } : {}) };
   return [await writeLegPax({ requestId, leg, flightNid, pax: peopleForLeg(people, leg.index).pax, nameOrder, user, people, decisions })];
 }
 

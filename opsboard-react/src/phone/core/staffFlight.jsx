@@ -35,37 +35,7 @@ async function agentJson(path, init) {
   if (!r.ok || j?.ok === false) { const e = new Error(typeof j?.message === 'string' ? j.message : 'The passenger service didn’t answer.'); e.shown = true; e.status = r.status; throw e; }
   return j;
 }
-async function fetchServices(flightNid, oprId) {
-  const q = new URLSearchParams({ flightNid: String(flightNid) }); if (oprId) q.set('oprId', oprId);
-  const r = await fetch(buildApiUrl(`/api/flight-services?${q}`), { credentials: 'same-origin', cache: 'no-store' });
-  const j = await r.json().catch(() => null);
-  if (!r.ok || j?.ok === false) throw new Error('services not read');
-  return j;
-}
 
-/** Service rows by the old view's rules: the kind from the caption, date/time pairs dropped from the comment. */
-function serviceRows(items = []) {
-  const kind = (cap) => {
-    const t = String(cap || '').toLowerCase();
-    if (/not\s*applicable|^n\/?a$/.test(t)) return 'na';
-    if (/^\?$|request|sent|pending|await|wait|asked|in progress/.test(t)) return 'await';
-    if (/confirm|approved|granted|received|done|ok\b|booked/.test(t)) return 'ok';
-    if (/^yes$/.test(t)) return 'yes';
-    if (/ack/.test(t)) return 'ack';
-    return 'other';
-  };
-  return items.map((it) => ({
-    ...it, kind: kind(it.caption),
-    lines: String(it.comment || '').split(/\r?\n/).map((x) => x.trim()).filter((x) => x && !/^\s*\d{6}\s*\/\s*\d{6}\s*$/.test(x)),
-  }));
-}
-const SVC = {
-  await: { label: 'Awaiting reply', fg: 'warn' }, ok: { label: 'Confirmed', fg: 'ok' }, yes: { label: 'Yes', fg: 'ok' },
-  ack: { label: 'Acknowledged', fg: 't2' }, na: { label: 'Not applicable', fg: 't4' },
-};
-const Linked = ({ text }) => String(text).split(/(https?:\/\/\S+)/).map((part, i) => (
-  /^https?:\/\//.test(part) ? <a key={i} href={part} target="_blank" rel="noreferrer" style={{ display: 'inline-block', padding: '14px 0', margin: '-14px 0', minWidth: 44, textDecoration: 'underline', textUnderlineOffset: 3, overflowWrap: 'anywhere' }}>{part}</a> : <span key={i}>{part}</span>
-));
 
 // the shared passenger viewer in the phone's colours (it reads no token of its own when a palette is handed in)
 const PAX_PALETTE = {
@@ -79,24 +49,14 @@ const paxIcon = (name, size, color) => <Icon name={name} size={size} style={{ co
 export default function StaffFlight({ p, user, stale, limList, notamState, setNotamState, reload, dataUpdatedAt, sheet, setSheet, footSlot, layer }) {
   const f = p.raw;
   const can = useCanAction();
-  const [svc, setSvc] = useState({ state: 'loading', items: [], at: null });
   const [busy, setBusy] = useState(false);
   const [tried, setTried] = useState(null); // { keys, refused } once a round of marking is over and the feed was read again
-  const [showNa, setShowNa] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const feedAt = useRef(dataUpdatedAt);
   feedAt.current = dataUpdatedAt;
   const close = useCallback(() => setSheet(null), [setSheet]);
 
-  const loadServices = useCallback(() => {
-    if (!f?.flightNid) return;
-    setSvc((x) => ({ ...x, state: 'loading' }));
-    fetchServices(f.flightNid, f.oprId)
-      .then((d) => { if (alive.current) setSvc({ state: 'ok', items: Array.isArray(d.items) ? d.items : [], at: d.readAt || null }); })
-      .catch(() => { if (alive.current) setSvc((x) => ({ ...x, state: 'failed' })); });
-  }, [f?.flightNid, f?.oprId]);
-  useEffect(() => { loadServices(); }, [loadServices]);
 
   // ── the five checks, exactly as the old view worked them out
   const lims = Array.isArray(f.limitations) ? f.limitations : [];
@@ -157,11 +117,6 @@ export default function StaffFlight({ p, user, stale, limList, notamState, setNo
   else if (!allDone && !mine.length) note = `${listWords(open)} ${open.length > 1 ? 'are' : 'is'} still open. Your role can read ${open.length > 1 ? 'them' : 'it'} but not mark ${open.length > 1 ? 'them' : 'it'} checked.`;
   else if (!allDone && mine.length < open.length) note = `Your role can’t mark ${listWords(open.filter((k) => !mine.includes(k)))}. Mark checked marks the rest.`;
 
-  const svcRows = useMemo(() => serviceRows(svc.items), [svc.items]);
-  const awaiting = svcRows.filter((r) => r.kind === 'await').length;
-  const answered = svcRows.filter((r) => r.kind !== 'await' && r.kind !== 'na').length;
-  const naRows = svcRows.filter((r) => r.kind === 'na');
-  const svcLoaded = svc.state === 'ok' || svc.items.length > 0 || svc.at;
 
   // ── what each check is about, for the read-only sheet
   const titles = (type) => lims.filter((l) => l.type === type).map((l) => l.title || l.text || l.description).filter(Boolean);
@@ -187,41 +142,6 @@ export default function StaffFlight({ p, user, stale, limList, notamState, setNo
 
   const sheets = (
     <>
-      {sheet === 'services' ? (
-        <Sheet name="services" title="Service status" sub={p.cs} height="88%" onClose={close}>
-          {svc.state === 'loading' && !svcLoaded ? <div aria-busy="true" aria-label="Loading" data-skeleton="" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>{[0, 1, 2, 3].map((i) => <div key={i} style={{ height: 48, background: c('skel'), borderRadius: 4, animation: 'cw3-pulse 1.4s ease-in-out infinite' }} />)}</div>
-            : svc.state === 'failed' && !svcLoaded ? <Msg data-services-failed="" title={bad('Couldn’t read the service status')} body="The flight system didn’t answer. Nothing is shown rather than old answers." action="Try again" onAction={loadServices} primary />
-              : svcRows.length === 0 ? <Msg data-services-none="" title="No services requested" body={`Nothing has been asked for on ${p.cs} yet.`} />
-                : (
-                  <>
-                    <div style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'baseline', flexWrap: 'wrap', borderBottom: `1px solid ${c('l1')}` }}>
-                      {awaiting ? <span style={{ fontSize: 13, fontWeight: 600, color: c('warn') }}>{awaiting} awaiting reply</span> : null}
-                      <span style={{ fontSize: 13, color: c('t3') }}>{answered} answered</span>
-                      {svc.state === 'failed' ? <span role="alert" style={{ fontSize: 13, color: c('bad') }}>Couldn’t read it again. This is the last answer.</span> : null}
-                      {msOf(svc.at) ? <span style={{ ...MONO, fontSize: 11, color: c('t4'), marginLeft: 'auto' }}>Read {hm(msOf(svc.at))}Z</span> : null}
-                    </div>
-                    {svcRows.filter((r) => r.kind !== 'na' || showNa).map((r, i) => {
-                      const b = SVC[r.kind] || { label: r.caption || '—', fg: 't2' };
-                      return (
-                        <div key={r.nid ?? `${r.label}-${i}`} data-service={r.kind} style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 4, borderBottom: `1px solid ${c('l1')}`, opacity: r.kind === 'na' ? 0.6 : 1 }}>
-                          <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-                            <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: c('t1'), overflowWrap: 'anywhere' }}>{r.label || 'Service'}</span>
-                            <span style={{ flex: 'none', fontSize: 13, fontWeight: 600, color: c(b.fg) }}>{b.label}</span>
-                          </div>
-                          {r.section ? <span style={{ ...MONO, fontSize: 11, color: c('t3') }}>{r.section}</span> : null}
-                          {r.lines.map((t, k) => <span key={k} style={{ ...MONO, fontSize: 13, lineHeight: 1.5, color: c('t3'), overflowWrap: 'anywhere' }}><Linked text={t} /></span>)}
-                        </div>
-                      );
-                    })}
-                    {naRows.length ? (
-                      <button type="button" data-services-na="" onClick={() => setShowNa((x) => !x)} style={{ width: '100%', minHeight: 44, padding: '0 16px', fontSize: 13, color: c('t2'), textDecoration: 'underline', textUnderlineOffset: 3, textAlign: 'left' }}>
-                        {showNa ? `Hide ${naRows.length} not applicable` : `${naRows.length} not applicable. Show`}
-                      </button>
-                    ) : null}
-                  </>
-                )}
-        </Sheet>
-      ) : null}
 
       {sheet === 'checks' ? (
         <Sheet name="checks" title="Limitations and CAA" sub="Read only" height="88%" onClose={close}
@@ -265,15 +185,6 @@ export default function StaffFlight({ p, user, stale, limList, notamState, setNo
 
   return (
     <>
-      <button type="button" className="cw3-press" data-open-services="" onClick={() => setSheet('services')}
-        style={{ width: '100%', minHeight: 56, marginTop: 8, display: 'flex', alignItems: 'center', gap: 12, borderBottom: `1px solid ${c('l1')}`, textAlign: 'left' }}>
-        <span style={{ flex: 1, minWidth: 0, fontSize: 16, color: c('t1') }}>Service status</span>
-        {svc.state === 'loading' && !svcLoaded ? <span style={{ fontSize: 13, color: c('t3') }}>Reading…</span>
-          : svc.state === 'failed' && !svcLoaded ? <span style={{ fontSize: 13, fontWeight: 600, color: c('bad') }}>Couldn’t read</span>
-            : svcRows.length === 0 ? <span style={{ fontSize: 13, color: c('t3') }}>None requested</span>
-              : <>{awaiting ? <span data-services-awaiting={awaiting} style={{ fontSize: 13, fontWeight: 600, color: c('warn'), whiteSpace: 'nowrap' }}>{awaiting} awaiting</span> : null}<span style={{ fontSize: 13, color: c('t3'), whiteSpace: 'nowrap' }}>{answered} answered</span></>}
-        <Icon name="chevron-right" size={16} color={c('t4')} />
-      </button>
 
       <div style={{ minHeight: 44, marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <span style={LAB}>LIMITATIONS AND CAA</span>

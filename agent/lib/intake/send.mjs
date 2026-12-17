@@ -24,6 +24,7 @@ import { audit } from "../store.mjs";
 import { issueConfirmation, beginConfirmation, settleConfirmation, failConfirmation, getConfirmation, argsHash } from "../confirm.mjs";
 import { buildFlightCreate } from "./leon-payload.mjs";
 import { leonGraphql } from "./leon-client.mjs";
+import { tripNumbersOf, rememberTripNumber, tripWords } from "./trip-number.mjs";
 import { aircraftByRegistration, flightsBetween } from "./leon-lookup.mjs";
 import { blockersFor, builderLeg } from "./review.mjs";
 import { findDuplicates, setStage } from "./pipeline.mjs";
@@ -31,6 +32,9 @@ import { composeOutcome, sendIntakeEmail } from "./notify.mjs";
 import { peoplePlan, peopleHash, writeLegPeople, recoverPeopleOnStart, outcomeWords, peopleForLeg, crewNoteFor, passengerBlockFor, payloadForLog, recordCrewAttempt, settleCrew, settleCrewForLeg } from "./leon-people.mjs";
 import { personalTokens, scrubString } from "./personal.mjs";
 import { recoverCancelsOnStart } from "./cancel.mjs";
+import { afterLegCreated, v2StageWords } from "./v2/leon/service.mjs";
+import { v2Writes } from "./v2/leon/flag.mjs";
+import { legSendExtras } from "./v2/page.mjs";
 
 export const TOOL = "intake.leon_send";
 export const PEOPLE_STAGE = "Passengers and crew";
@@ -39,6 +43,12 @@ export const payloadHash = (p) => createHash("sha256").update(canonical(p)).dige
 export const markerFor = (requestId, legIndex) => `CWY-INTAKE ${requestId}/${legIndex}`;
 /** The flight's OPS notes: our marker on the first line (the look-ups search for it), then the services note. */
 export const opsNotesFor = (marker, note) => (note ? `${marker}\n\n${note}` : marker);
+/** One leg's flight, built the same way for the confirmation and for the send (the hash shown must be the hash sent). */
+function buildLegFlight(leg, { lookups, requestId, noteText, crew, paxBlock }) {
+  const x = legSendExtras(leg, noteText, v2Writes());
+  const built = buildFlightCreate(builderLeg(leg), lookups, notesWithCrew(opsNotesFor(markerFor(requestId, leg.index), x.note), crew, paxBlock));
+  return built.ok ? { ...built, payload: { ...built.payload, ...x.payload }, note: x.note } : built;
+}
 const tripStatus = () => (["CONFIRMED", "OPTION", "OPPORTUNITY"].includes(String(process.env.INTAKE_LEON_TRIP_STATUS || "").toUpperCase()) ? String(process.env.INTAKE_LEON_TRIP_STATUS).toUpperCase() : "CONFIRMED");
 
 
@@ -122,7 +132,7 @@ export async function prepareSend(requestId, user) {
   for (const leg of review.legs.filter((l) => !l.removed && !l.inLeon)) {
     const noteText = legNoteText(leg, req, noteCtx);
     const crew = crewOf(people, leg, req); const paxBlock = paxBlockOf(people, leg, req);
-    const built = buildFlightCreate(builderLeg(leg), lookups, notesWithCrew(opsNotesFor(markerFor(requestId, leg.index), noteText), crew, paxBlock));
+    const built = buildLegFlight(leg, { lookups, requestId, noteText, crew, paxBlock });
     if (!built.ok) return { ok: false, blockers: built.reasons.map((r) => `Leg ${leg.index + 1}: ${r}.`), warnings };
     const plan = legPeoplePlan(people, leg, req, built.payload, nameOrder);
     legs.push({ index: leg.index, payload: payloadForLog(built.payload, crew, paxBlock), payloadSha256: payloadHash(built.payload), peopleSha256: peopleHash(plan), people: { pax: plan.pax && { people: plan.pax.people, count: plan.pax.count, undeclaredSplits: plan.pax.undeclaredSplits }, crew: plan.crew && { people: plan.crew.people, count: plan.crew.count } }, note: noteText ?? "", checklist: [], skipped: [] });
@@ -210,7 +220,7 @@ async function run(entry, user) {
   for (const b of entry.input.legs) {
     const leg = review.legs.find((l) => l.index === b.index);
     const crew = leg && crewOf(people, leg, req); const paxBlock = leg && paxBlockOf(people, leg, req);
-    const built = leg && buildFlightCreate(builderLeg(leg), lookups, notesWithCrew(opsNotesFor(markerFor(requestId, leg.index), legNoteText(leg, req, noteCtx)), crew, paxBlock));
+    const built = leg && buildLegFlight(leg, { lookups, requestId, noteText: legNoteText(leg, req, noteCtx), crew, paxBlock });
     if (!built?.ok || payloadHash(built.payload) !== b.payloadSha256) throw Object.assign(new Error(`Leg ${b.index + 1} changed after the confirmation was shown. Nothing was sent. Review it and confirm again.`), { status: 409 });
     if (peopleHash(legPeoplePlan(people, leg, req, built.payload, nameOrder)) !== b.peopleSha256) throw Object.assign(new Error(`Leg ${b.index + 1}'s crew or passengers changed after the confirmation was shown. Nothing was sent. Review it and confirm again.`), { status: 409 });
     legs.push({ leg, payload: built.payload, sha: b.payloadSha256, crew, paxBlock });
@@ -219,7 +229,7 @@ async function run(entry, user) {
   if (!req.duplicate_resolution) {
     const dup = await findDuplicates(review, req.reference, requestId).catch((e) => ({ error: e.message }));
     if (dup?.error) throw Object.assign(new Error(`Could not check Leon for duplicates just before sending: ${dup.error}. Nothing was sent.`), { status: 503 });
-    if (dup) { await rest(`intake_requests?id=eq.${requestId}`, { method: "PATCH", body: JSON.stringify({ duplicate: dup, status: "needs_you", status_reason: "Stopped: possible duplicate found just before sending", updated_at: new Date().toISOString() }) }); throw Object.assign(new Error(`Leon now has matching flight${dup.leonIds.length === 1 ? "" : "s"} ${dup.leonIds.join(", ")}. Nothing was sent. The page shows the match.`), { status: 409 }); }
+    if (dup) { await rest(`intake_requests?id=eq.${requestId}`, { method: "PATCH", body: JSON.stringify({ duplicate: dup, status: "needs_you", status_reason: "Stopped: possible duplicate found just before sending", updated_at: new Date().toISOString() }) }); throw Object.assign(new Error(`Leon now has ${dup.leonIds.length === 1 ? "a matching flight" : `${dup.leonIds.length} matching flights`} (${tripWords(dup.leonTrips)}). Nothing was sent. The page shows the match.`), { status: 409 }); }
   }
   { const aw = stages.find((x) => x.name === "Awaiting review"); if (aw && aw.state !== "done") setStage(stages, "Awaiting review", "done", `${aw.note ?? ""}`.trim() || null, at); }
   setStage(stages, "Reviewed and confirmed", "done", `Confirmed by ${who}`, at);
@@ -277,6 +287,14 @@ async function run(entry, user) {
     }
   }
 
+  // Leon's trip number for the created flights (a read after the writes, best-effort: it never changes an outcome).
+  // The page, the history and the mail name a flight by it, never by the internal id.
+  { const trips = await tripNumbersOf(outcome.filter((o) => o.state === "in_leon").map((o) => o.flightNid)); for (const o of outcome) if (o.state === "in_leon") o.tripNumber = trips.get(String(o.flightNid)) ?? null; }
+
+  // Intake v2 (flag INTAKE_V2_LEON_WRITES, off by default → afterLegCreated answers null and nothing changes): the chosen
+  // Leon services and permits of each leg created just now, written and read back (v2/leon/service.mjs).
+  for (const o of outcome) if (o.state === "in_leon" && !o.already) { const v2 = await afterLegCreated({ requestId, legIndex: o.index, flightNid: o.flightNid, tripNumber: o.tripNumber, user }); if (v2) o.v2 = v2; }
+
   // Review: in-Leon legs become read-only; a refusal marks the field Leon pointed at.
   const fresh = await loadRequest(requestId); const rv = fresh.review;
   for (const o of outcome) {
@@ -303,6 +321,7 @@ async function run(entry, user) {
     setStage(stages, "Services noted", "done", `The client's requested services are in the OPS notes of ${inN === 1 ? "the created flight" : `each of the ${inN} created flights`}, in the requester's words with the review decisions, marked NOT ACTIONED.`);
     setStage(stages, "Checklist left to ops", "done", "No checklist status was set: every item stays at Leon's default (?). A status would claim work that has not happened; that is ops' call.");
   } else { setStage(stages, "Services noted", "skip", "No leg is in Leon."); setStage(stages, "Checklist left to ops", "skip", null); }
+  { const v2 = outcome.filter((o) => o.v2).map((o) => o.v2); if (v2.length) setStage(stages, "Services noted", v2.some((e) => e.error || e.notLanded?.length) ? "part" : "done", v2StageWords(v2)); }
 
   const allIn = rv.legs.filter((l) => !l.removed).every((l) => l.inLeon);
   const pplWords = pplFailed.length ? `${[...new Set(pplFailed.map((p) => (p.kind === "pax" ? "passengers" : "crew")))].join(" and ")} NOT in Leon for leg ${[...new Set(pplFailed.map((p) => p.leg + 1))].join(", ")}` : null;
@@ -344,7 +363,8 @@ export async function resolveUnknown(requestId, legIndex, user, action) {
     if (!found) return { found: false, message: `Not found in Leon at ${new Date().toISOString().slice(11, 16)}Z (looked for ${w.marker} on that day). If you have checked Leon yourself and it is not there, mark it as not in Leon.` };
     await rest(`intake_leon_writes?id=eq.${w.id}`, { method: "PATCH", body: JSON.stringify({ state: "in_leon", leon_flight_nid: String(found.nid), leon_trip_nid: String(found.tripNid ?? ""), resolved_by: user.email, resolved_note: "Found in Leon by marker", updated_at: new Date().toISOString() }) });
     await settleCrewForLeg(requestId, legIndex, "in_leon", found.nid);
-    return { found: true, flightNid: String(found.nid) };
+    rememberTripNumber(found.nid, found.tripNumber);
+    return { found: true, flightNid: String(found.nid), tripNumber: found.tripNumber ?? null };
   }
   if (action === "not_in_leon") {
     await settleCrewForLeg(requestId, legIndex, "not_in_leon");

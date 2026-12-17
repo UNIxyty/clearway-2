@@ -15,6 +15,9 @@ import { DEFAULT_NOTAM_GROUPS, compileNotamGroups, formatNotamTime, matchNotamTe
 import { notamCardHtml } from "@/shared/notam-card.mjs";
 import { parseNotam } from "@/shared/notam-parse.mjs";
 import "@/shared/notam-card.css";
+import "@/shared/wx-keywords.css";
+import { wxHtml } from "@/shared/wx-keywords.mjs";
+import WxText, { wxKindOf } from "@/components/portal/WxText";
 
 export type Notam = { location: string; number: string; class: string; startDateUtc: string; endDateUtc: string; condition: string };
 type Group = { group: string; color: string; terms: string[]; patterns: string[] };
@@ -85,6 +88,8 @@ export function NotamsCard({ icao, notams, loading, steps, error, updatedAt, onR
   icao: string; notams: Notam[] | null; loading: boolean; steps: string[]; error: string | null; updatedAt: string | null; onRefresh: () => void;
 }) {
   const groups = useWallGroups();
+  // the trigger words inside the text, marked in their category's portal colour (shared/wx-keywords.mjs, 2026-12-13)
+  const marks = useMemo(() => groups.map((g, gi) => ({ ...g, color: lookAt(gi).dot })), [groups]);
   const [all, setAll] = useState(false);
   useEffect(() => setAll(false), [icao]);
   const sorted = useMemo(() => {
@@ -122,7 +127,7 @@ export function NotamsCard({ icao, notams, loading, steps, error, updatedAt, onR
             <div aria-label={`NOTAMs for ${icao}`} className="cw-nc-list px-[14px] py-3" dangerouslySetInnerHTML={{ __html: shown.map(({ n, cat }) => {
               const look = lookAt(cat); const name = SHORT[groups[cat]?.group] ?? groups[cat]?.group ?? "Info";
               const fields = (n as Notam & { fields?: ReturnType<typeof parseNotam> }).fields ?? parseNotam(n);
-              return notamCardHtml(fields, { groups: [{ group: name, color: look.dot }], flagged: false });
+              return notamCardHtml(fields, { groups: [{ group: name, color: look.dot }], flagged: false, highlight: (text: string) => wxHtml(text, { kind: "notam", groups: marks }) });
             }).join("") }} />
             <div className="flex min-h-11 items-center px-[18px] text-[13px]">
               {sorted.length > FIRST && <button type="button" onClick={() => setAll((a) => !a)} className="cursor-pointer rounded-[4px] border-none bg-transparent p-0 font-sans text-[13px] font-semibold text-cw-text-link outline-none hover:text-cw-primary-hover focus-visible:shadow-[0_0_0_2px_var(--cw-focus)]">{all ? "Show the first 6" : `All ${sorted.length} NOTAMs`}</button>}
@@ -153,7 +158,7 @@ export function WeatherCard({ icao, loading, steps, error, updatedAt, airportLin
             {bullets.map((b, i) => (
               <div key={`${b.kind}-${b.id}-${i}`}>
                 <div className="mb-1 text-[10.5px] font-bold tracking-[0.1em] text-cw-text-muted">{b.kind}{b.id ? ` · ${b.id}` : ""}</div>
-                <div className="whitespace-pre-wrap break-words font-mono text-[12.5px] leading-[1.55] text-cw-text">{b.body}</div>
+                <div className="whitespace-pre-wrap break-words font-mono text-[12.5px] leading-[1.55] text-cw-text"><WxText text={b.body} kind={wxKindOf(b.kind)} /></div>
               </div>
             ))}
           </div>

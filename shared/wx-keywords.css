@@ -1,0 +1,15 @@
+/* Keyword colours for weather and NOTAM text (shared/wx-keywords.mjs; the look is the design's, "Ops Changes Dec" and
+   "Mobile Wall - Phone v4", 2026-12): a 20% tint of the colour behind the word and a 2 px underline in the full colour.
+   The text keeps its reading colour, so it passes contrast in both themes. The six colours are ops' own list; in the
+   dark theme (and on any piece marked is-dark: the wall's always-dark surfaces) CB and the gust teal are lighter so the
+   underline stays visible. A NOTAM trigger word carries its alert category's colour in --wx. */
+.cw-wx { --wx: currentColor; background: color-mix(in srgb, var(--wx) 20%, transparent); box-shadow: inset 0 -2px 0 var(--wx); font-weight: 600; color: inherit; }
+.cw-wx-orange { --wx: #FF5500; }
+.cw-wx-salmon { --wx: #FF8080; }
+.cw-wx-cb { --wx: #0000FF; }
+.cw-wx-red { --wx: #FF0000; }
+.cw-wx-gust { --wx: #007F80; }
+.cw-wx-snow { --wx: #00AAFF; }
+[data-theme="dark"] .cw-wx-cb, .cw-wx-cb.is-dark { --wx: #8C9BFF; }
+[data-theme="dark"] .cw-wx-gust, .cw-wx-gust.is-dark { --wx: #3CC6C7; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .cw-wx-cb { --wx: #8C9BFF; } :root:not([data-theme]) .cw-wx-gust { --wx: #3CC6C7; } }

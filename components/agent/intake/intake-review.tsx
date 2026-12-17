@@ -9,9 +9,12 @@ import { TONE, mono } from "../ui/tokens";
 import { Button, Icon, hmsZ, kb } from "../ui/primitives";
 import { Tag } from "./controls";
 import type { AttachmentRole, Leg, People, RequestDetail, intakeApi } from "./api";
-import { CARD, EYEBROW, LeonPill, LegSquare, Notice, SectionHead, legDate, legDirection, legKeyOf, legNo, legRoute, plural } from "./intake-shared";
+import { CARD, EYEBROW, LeonPill, LegSquare, Notice, SectionHead, legDate, legDirection, legKeyOf, legName, legNo, legRoute, plural } from "./intake-shared";
 import { ExtraRow, FieldHeader, FieldRow, SmallButton, TzBlock, type Apply } from "./intake-fields";
 import { Services, type Def } from "./intake-services";
+import { AircraftRows, FlightTypeRow } from "./v2-aircraft";
+import { PeopleV2, ServicesV2 } from "./v2-leon";
+import { SECTION, MONO as V2MONO } from "./v2-ui";
 import { PeopleSection, type RevealState } from "./intake-people";
 import { cw } from "@/lib/portal-tokens";
 
@@ -29,6 +32,8 @@ export type ReviewProps = {
   reprocess: (attachmentId: string | null) => Promise<void>; reprocessing: string | null; reprocessMsg: string | null;
   emailRead: boolean; onOpenEmail: () => void;
   onPrepare: () => void; preparing: boolean; prepareError: string | null;
+  /** Flight Intake v2: the sections of the design. `v2ReloadKey` changes when the review does, so the Leon side reads again. */
+  v2ReloadKey: string; onV2Services?: (n: number) => void; onV2People?: (n: number) => void;
 };
 
 export function ReviewCard(p: ReviewProps) {
@@ -59,16 +64,9 @@ export function ReviewCard(p: ReviewProps) {
   const liveCount = legs.filter((l) => !l.removed).length;
 
   return (
-    <section aria-label={scheduled ? "What the agent collected" : "What the agent read"} style={{ ...CARD, overflow: "hidden", minWidth: 0 }}>
-      <div style={{ padding: "16px 18px 12px", display: "flex", alignItems: "flex-start", gap: 12 }}>
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 3 }}>
-          <span style={{ fontSize: 14, fontWeight: 700 }}>{scheduled ? "What the agent collected" : "What the agent read"}</span>
-          <span style={{ fontSize: 12.5, color: cw.textMuted }}>{sub}</span>
-        </div>
-        {editableReq && legs.length > 0 && <span style={{ fontSize: 12, color: cw.textMuted, paddingTop: 2 }}>Every value is editable. People&apos;s changes stay marked.</span>}
-      </div>
-
-      {scheduled && rec ? (
+    <section data-v2="fields" data-anchor="fields" aria-label={scheduled ? "What the agent collected" : "Legs and values"} style={{ ...SECTION, minWidth: 0 }}>
+      {scheduled && <div style={{ padding: "12px 16px", color: cw.textMuted }}>{sub}</div>}
+      {scheduled && rec && (
         <div role="note" style={{ margin: "0 18px 14px", border: `1.5px solid ${TONE.amber.ic}`, background: TONE.amber.bg, borderRadius: 10, padding: "10px 12px", display: "flex", gap: 10, alignItems: "flex-start" }}>
           <Icon name="circle-alert" size={16} color={TONE.amber.ic} style={{ marginTop: 2 }} />
           <div style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12.5, lineHeight: 1.5, color: cw.textBody }}>
@@ -76,7 +74,7 @@ export function ReviewCard(p: ReviewProps) {
             <span>The portal was read once, at {hmsZ(rec.readAt)}. If the provider changes the flight afterwards, nobody is told: check the portal yourself before and after confirming. Arrival times are computed from the portal&apos;s Estimated Hours; crew count, passenger names and services are not in the portal and must be entered here.</span>
           </div>
         </div>
-      ) : <Sources detail={detail} anyInLeon={anyInLeon} closed={p.closed} reprocess={p.reprocess} reprocessing={p.reprocessing} msg={p.reprocessMsg} />}
+      )}
 
       {legs.length === 0 ? (
         <div style={{ padding: "0 18px 18px", display: "flex", flexDirection: "column", gap: 10 }}>
@@ -85,34 +83,36 @@ export function ReviewCard(p: ReviewProps) {
         </div>
       ) : (
         <>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "0 18px 14px" }}>
-            <div role="tablist" aria-label="Legs" onKeyDown={onTabKey} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "stretch", borderBottom: `1px solid ${cw.border}`, flexWrap: "wrap" }}>
+            <div role="tablist" aria-label="Legs" onKeyDown={onTabKey} style={{ display: "flex", alignItems: "stretch", flexWrap: "wrap" }}>
               {legs.map((l, i) => {
                 const on = i === pos; const is = legIssues(l); const k = legKeyOf(l);
-                const issue = l.removed ? { t: "REMOVED", c: cw.textMuted } : is.tz ? { t: "TIMEZONE ?", c: cw.dangerText } : is.fix ? { t: `${is.fix} to fix`, c: cw.dangerText } : is.check ? { t: `${is.check} to check`, c: TONE.amber.fg } : null;
+                const issue = l.removed ? { t: "removed", c: cw.textMuted } : is.tz ? { t: "timezone ?", c: cw.dangerText } : is.fix ? { t: `${is.fix} to fix`, c: cw.dangerText } : is.check ? { t: `${is.check} to check`, c: cw.warningText } : null;
                 return (
-                  <button key={l.index} ref={(el) => { tabRefs.current[i] = el; }} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} className="ag-focus" onClick={() => p.setLegPos(i)}
-                    aria-label={`Leg ${legNo(l)}, ${legRoute(l)}, ${legDate(l)}, ${k === "removed" ? "removed" : k === "in" ? "In Leon" : k === "not" ? "NOT in Leon" : k === "unknown" ? "Unknown, checking" : "Not sent"}${issue ? `, ${issue.t}` : ""}`}
-                    style={{ width: 188, textAlign: "left", fontFamily: "inherit", cursor: "pointer", borderRadius: 10, padding: on ? "8.5px 10.5px" : "9px 11px", background: on ? cw.primaryTint : cw.bgSurface, border: on ? `1.5px solid ${cw.primary}` : `1px solid ${cw.border}`, display: "flex", flexDirection: "column", gap: 4, opacity: l.removed ? 0.55 : 1 }}>
-                    <span style={{ display: "flex", alignItems: "center", gap: 7, whiteSpace: "nowrap", width: "100%" }}>
-                      <span style={{ ...mono({ fontSize: 11.5, fontWeight: 700 }), color: cw.text }}>LEG {legNo(l)}</span>
-                      <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", color: cw.textMuted, flex: 1 }}>{legDirection(l)}</span>
-                      <LegSquare k={k} size={11} />
+                  <button key={l.index} ref={(el) => { tabRefs.current[i] = el; }} type="button" role="tab" data-leg-tab={legNo(l)} aria-selected={on} tabIndex={on ? 0 : -1} className="ag-focus" onClick={() => p.setLegPos(i)}
+                    aria-label={`Leg ${legNo(l)}, ${legName(l)}, ${legRoute(l)}, ${legDate(l)}, ${k === "removed" ? "removed" : k === "in" ? "In Leon" : k === "not" ? "NOT in Leon" : k === "unknown" ? "Unknown, checking" : "Not sent"}${issue ? `, ${issue.t}` : ""}`}
+                    style={{ fontFamily: "inherit", fontSize: 13, color: cw.text, minWidth: 240, textAlign: "left", cursor: "pointer", padding: "12px 16px 10px", border: "none", borderRight: `1px solid ${cw.border}`, borderBottom: `2px solid ${on ? cw.primary : "transparent"}`, marginBottom: -1, background: on ? cw.bgSurface : cw.bgSunken, display: "flex", flexDirection: "column", gap: 4, opacity: l.removed ? 0.55 : 1, borderTopLeftRadius: i === 0 ? 8 : 0 }}>
+                    <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, fontWeight: 600, letterSpacing: "0.08em", color: cw.textMuted }}>
+                      LEG {legNo(l)}{legDirection(l) ? ` · ${legDirection(l)}` : ""}
+                      {issue && <span style={{ color: issue.c, letterSpacing: 0 }}>{issue.t}</span>}
+                      <span style={{ flex: 1 }} /><LegSquare k={k} size={11} />
                     </span>
-                    <span style={{ ...mono({ fontSize: 13.5, fontWeight: 600 }), color: cw.text, textDecoration: l.removed ? "line-through" : "none" }}>{legRoute(l)}</span>
-                    <span style={{ display: "flex", gap: 6, alignItems: "center", width: "100%" }}>
-                      <span style={{ ...mono({ fontSize: 11.5 }), color: cw.textMuted, flex: 1 }}>{legDate(l) || "—"}</span>
-                      {issue && <span style={{ fontSize: 11, fontWeight: 700, color: issue.c }}>{issue.t}</span>}
+                    <span style={{ display: "flex", alignItems: "baseline", gap: 12, whiteSpace: "nowrap" }}>
+                      <span data-leg-name="" style={{ fontFamily: V2MONO, fontSize: 16, fontWeight: 600, textDecoration: l.removed ? "line-through" : "none" }}>{legName(l)}</span>
+                      <span style={{ fontFamily: V2MONO, fontWeight: 500, color: cw.textBody }}>{legRoute(l)}</span>
+                      <span style={{ fontFamily: V2MONO, fontWeight: 500, color: cw.textMuted }}>{(legDate(l) || "—").split(" ").slice(0, 2).join(" ")}</span>
                     </span>
                   </button>
                 );
               })}
             </div>
             {editableReq && (
-              <button type="button" className="ag-focus" disabled={addBusy} onClick={async () => { setAddBusy(true); const ok = await p.apply({ op: "leg_add" }); setAddBusy(false); if (ok) p.setLegPos(legs.length); }}
-                style={{ fontFamily: "inherit", width: 120, minHeight: 70, cursor: "pointer", borderRadius: 10, border: `1.5px dashed ${cw.borderControl}`, background: cw.bgSurface, color: cw.textBody, fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
-                <Icon name="plus" size={14} color={cw.textMuted} />{addBusy ? "Adding…" : "Add leg"}
-              </button>
+              <div style={{ flex: 1, display: "flex", alignItems: "center", padding: "8px 16px" }}>
+                <button type="button" className="ag-focus v2-btn v2-btn-dashed" disabled={addBusy} onClick={async () => { setAddBusy(true); const ok = await p.apply({ op: "leg_add" }); setAddBusy(false); if (ok) p.setLegPos(legs.length); }}
+                  style={{ fontFamily: "inherit", height: 36, padding: "0 12px", borderRadius: 8, border: `1px dashed ${cw.borderStrong}`, background: "transparent", color: cw.textBody, fontSize: 13, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", whiteSpace: "nowrap" }}>
+                  <Icon name="plus" size={16} color={cw.textBody} />{addBusy ? "Adding…" : "Add leg"}
+                </button>
+              </div>
             )}
           </div>
 
@@ -126,21 +126,23 @@ export function ReviewCard(p: ReviewProps) {
                 <div>
                   {leg.inLeon && (
                     <div style={{ display: "flex", gap: 10, alignItems: "center", padding: "10px 18px", borderTop: `1px solid ${cw.divider}`, background: cw.bgSunken, fontSize: 13, color: cw.textBody }}>
-                      <Icon name="lock" size={14} color={cw.textMuted} />This leg is in Leon as flight <span style={mono({ fontWeight: 600 })}>{leg.leon.flightNid}</span>. Values are read-only here; change them in Leon.
+                      <Icon name="lock" size={14} color={cw.textMuted} />This leg is in Leon{leg.leon.tripNumber ? <>, <span style={mono({ fontWeight: 600 })}>trip {leg.leon.tripNumber}</span></> : null}. Values are read-only here; change them in Leon.
                     </div>
                   )}
                   <TzBlock leg={leg} editable={legEditable} apply={p.apply} />
-                  <div style={{ padding: "14px 18px 6px", ...EYEBROW }}>Flight · Leg {legNo(leg)}</div>
                   <FieldHeader />
-                  {leg.fields.map((f) => <FieldRow key={f.key} f={f} leg={leg} editable={legEditable} apply={p.apply} />)}
-                  {leg.extra.length > 0 && (
+                  {/* the design's order: callsign, route, date, times, flight type, registration, aircraft type, MTOW, crew, passengers */}
+                  {["flightNumber", "departure", "arrival", "date", "std", "sta"].map((k) => leg.fields.find((f) => f.key === k)).map((f) => (f ? <FieldRow key={f.key} f={f} leg={leg} editable={legEditable} apply={p.apply} /> : null))}
+                  <FlightTypeRow leg={leg} v2={detail.v2} editable={legEditable} apply={p.apply} />
+                  {leg.fields.filter((f) => f.key === "registration").map((f) => <FieldRow key={f.key} f={f} leg={leg} editable={legEditable} apply={p.apply} />)}
+                  <AircraftRows leg={leg} v2={detail.v2} editable={legEditable} apply={p.apply} />
+                  {leg.fields.filter((f) => !["flightNumber", "departure", "arrival", "date", "std", "sta", "registration", "aircraftType"].includes(f.key)).map((f) => <FieldRow key={f.key} f={f} leg={leg} editable={legEditable} apply={p.apply} />)}
+                  {leg.extra.filter((x) => x.key !== "flightType" && x.key !== "mtow").length > 0 && (
                     <>
-                      <div style={{ padding: "14px 18px 6px", borderTop: `1px solid ${cw.divider}`, ...EYEBROW }}>Also in the request · not sent to Leon</div>
-                      {leg.extra.map((x) => <ExtraRow key={x.key} x={x} leg={leg} />)}
+                      <div style={{ padding: "14px 16px 6px", borderTop: `1px solid ${cw.divider}`, ...EYEBROW }}>Also in the request · not sent to Leon</div>
+                      {leg.extra.filter((x) => x.key !== "flightType" && x.key !== "mtow").map((x) => <ExtraRow key={x.key} x={x} leg={leg} />)}
                     </>
                   )}
-                  <Services leg={leg} editable={legEditable} apply={p.apply} defs={p.defs} />
-                  <PeopleSection leg={leg} people={p.people} peopleError={p.peopleError} reveal={p.reveal} setReveal={p.setReveal} doReveal={p.doReveal} purged={detail.request.purged} retentionDays={detail.retention.days} editPeople={detail.request.status === "closed" ? null : p.editPeople} />
                 </div>
               )}
             </div>
@@ -157,8 +159,29 @@ export function ReviewCard(p: ReviewProps) {
         </>
       )}
 
-      <ConfirmBar detail={detail} closed={p.closed} onPrepare={p.onPrepare} preparing={p.preparing} error={p.prepareError} emailRead={p.emailRead} onOpenEmail={p.onOpenEmail} />
     </section>
+  );
+}
+
+/** Flight Intake v2: the leg's Services and its Crew and passengers, each a section of its own under the fields. With
+ *  no Leon side on the service (an older agent service), each falls back to the page's earlier section. */
+export function LegSections(p: ReviewProps) {
+  const { detail } = p; const legs = detail.review?.legs ?? [];
+  const leg = legs[Math.min(p.legPos, Math.max(0, legs.length - 1))] as Leg | undefined;
+  if (!leg || leg.removed) return null;
+  const legEditable = !p.closed && !leg.inLeon && leg.leon?.state !== "sending" && leg.leon?.state !== "unknown";
+  const scheduled = detail.request.type === "scheduled";
+  const oldPeople = <PeopleSection leg={leg} people={p.people} peopleError={p.peopleError} reveal={p.reveal} setReveal={p.setReveal} doReveal={p.doReveal} purged={detail.request.purged} retentionDays={detail.retention.days} editPeople={detail.request.status === "closed" ? null : p.editPeople} />;
+  const on = p.reveal.phase === "on";
+  return (
+    <>
+      {!scheduled && <ServicesV2 detail={detail} leg={leg} editable={legEditable} apply={p.apply} reloadKey={p.v2ReloadKey} onOpen={p.onV2Services}
+        fallback={<section style={{ ...SECTION, overflow: "hidden" }}><Services leg={leg} editable={legEditable} apply={p.apply} defs={p.defs} /></section>} />}
+      <PeopleV2 detail={detail} leg={leg} people={p.people} editable={legEditable} reloadKey={p.v2ReloadKey} onOpen={p.onV2People}
+        reveal={{ on, data: p.reveal.phase === "on" ? p.reveal.data : null }} canReveal={p.people?.canReveal !== false}
+        onReveal={() => p.doReveal(`people-${leg.index}`)} onHide={() => p.setReveal({ phase: "off" })}
+        fallback={<section style={{ ...SECTION, overflow: "hidden" }}>{oldPeople}</section>} />
+    </>
   );
 }
 
@@ -175,7 +198,7 @@ function LegStrip({ leg, total, canRemove, onRemove, busy }: { leg: Leg; total: 
       <span style={{ ...mono({ fontSize: 13 }), color: cw.textMuted, whiteSpace: "nowrap" }}>{legDate(leg)}</span>
       <span style={{ flex: 1 }} />
       <span style={{ fontSize: 12, color: cw.textMuted }}>{n} values · {conv} converted · {low} low confidence · <span style={{ color: is.fix || is.tz ? cw.dangerText : cw.textMuted, fontWeight: is.fix || is.tz ? 700 : 400 }}>{is.fix + (is.tz ? 1 : 0)} to fix</span></span>
-      <LeonPill k={legKeyOf(leg)} id={leg.leon?.flightNid} size="lg" />
+      <LeonPill k={legKeyOf(leg)} trip={leg.leon?.tripNumber} size="lg" />
       {canRemove && (
         <button type="button" className="ag-focus" disabled={busy} onClick={onRemove} style={{ fontFamily: "inherit", fontSize: 12.5, fontWeight: 600, color: cw.dangerText, background: cw.bgSurface, border: `1px solid ${TONE.red.bd}`, borderRadius: 8, padding: "5px 10px", cursor: "pointer", whiteSpace: "nowrap" }}>{busy ? "Saving…" : leg.removed ? "Undo remove" : "Remove leg"}</button>
       )}

@@ -14,7 +14,7 @@ type Peek = {
   reference?: string; route?: string | null; date?: string | null; legs?: number | null; provider?: string; deadlineAt?: string | null; requestId?: string;
   // The same page answers the second question type 1 asks: the provider cancelled a flight we loaded — cancel it in Leon?
   question?: "process" | "cancel";
-  cancelLegs?: { leg: number; flightNid: string; departed: boolean; alreadyCancelled: boolean }[];
+  cancelLegs?: { leg: number; flightNid: string; tripNumber?: string | null; departed: boolean; alreadyCancelled: boolean }[];
 };
 const hm = (iso?: string | null) => (iso ? `${new Date(iso).toISOString().slice(11, 16)}Z` : "");
 
@@ -45,7 +45,7 @@ export default function AnswerClient() {
   const yes = peek?.answer === "yes";
   const cancelQ = peek?.question === "cancel";
   const cancelLegs = cancelQ && peek?.cancelLegs?.length ? (
-    <ul className="text-sm space-y-1">{peek.cancelLegs.map((l) => <li key={l.leg} className="font-mono">Leg {l.leg} · Leon {l.flightNid}{l.alreadyCancelled ? " · already cancelled" : l.departed ? " · already departed — not cancelled by the agent" : ""}</li>)}</ul>
+    <ul className="text-sm space-y-1">{peek.cancelLegs.map((l) => <li key={l.leg} className="font-mono">Leg {l.leg} · Leon {l.tripNumber ? `trip ${l.tripNumber}` : "flight (trip number not read)"}{l.alreadyCancelled ? " · already cancelled" : l.departed ? " · already departed — not cancelled by the agent" : ""}</li>)}</ul>
   ) : null;
   const summary = peek?.reference ? (
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

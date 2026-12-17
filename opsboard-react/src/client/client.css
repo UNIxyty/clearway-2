@@ -186,6 +186,9 @@ html.cw-client-doc, html.cw-client-doc body, html.cw-client-doc #root { height: 
 .cwc-wx-grid > span { display: flex; gap: 8px; font-size: 13px; min-width: 0; }
 .cwc-wx-grid .cwc-k { width: 80px; flex: none; }
 .cwc-wx-grid .cwc-v { font: 500 13px 'IBM Plex Mono', monospace; }
+.cwc-wx-raw { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--cw-divider); }   /* METAR / TAF as published (2026-12 design) */
+.cwc-wx-raw-k { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--cw-text-muted); }
+.cwc-wx-raw-v { font: 400 13px/1.8 'IBM Plex Mono', monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* NOTAMs keep the one shared card (shared/notam-card.mjs); only its frame is redrawn here, for the client surface */
 .cwc-notams + .cwc-notams { margin-top: 8px; }
 .cw-client .cwc-notams .cw-nc { border: 0; border-top: 1px solid var(--cw-border); border-radius: 0; padding: 12px 0 4px; background: none; box-shadow: none; }

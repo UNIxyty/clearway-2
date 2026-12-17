@@ -30,7 +30,8 @@ const FRAME_CSS = `
   @media print { .cw-rev { display: none !important; } .cw-rev-print { display: inline !important; font-family: ${FONT.mono}; } }
 `;
 const CSP = "default-src 'none'; img-src data: 'self'; style-src 'unsafe-inline'";
-const LOCAL_IMG = /src="(\/agent\/api\/mailbox\/messages\/[^"]+)"/g;
+// the mailbox's own image routes, and the intake request's (the original-email window of Flight Intake v2)
+const LOCAL_IMG = /src="(\/agent\/api\/(?:mailbox\/messages|intake\/requests)\/[^"]+)"/g;
 
 export function buildFrameDoc(html: string, values: string[] | null, inlined: Record<string, string>) {
   const body = html
@@ -66,11 +67,11 @@ function useInlinedImages(html: string | undefined) {
 
 /** Fixed-height sandboxed frame with its own scroll; the person can drag it taller (resize: vertical).
  *  Measuring the content is impossible: the frame's origin is opaque and it runs no script. */
-export function SandboxFrame({ html, values, label, height = 480 }: { html: string; values: string[] | null; label: string; height?: number }) {
+export function SandboxFrame({ html, values, label, height = 480, fill = false }: { html: string; values: string[] | null; label: string; height?: number; fill?: boolean }) {
   const inlined = useInlinedImages(html);
   const doc = useMemo(() => buildFrameDoc(html, values, inlined), [html, values, inlined]);
   return (
-    <div style={{ height, minHeight: 360, resize: "vertical", overflow: "hidden", borderTop: `1px solid ${cw.divider}` }}>
+    <div style={fill ? { flex: 1, minHeight: 0, overflow: "hidden" } : { height, minHeight: 360, resize: "vertical", overflow: "hidden", borderTop: `1px solid ${cw.divider}` }}>
       <iframe sandbox="" srcDoc={doc} aria-label={label} referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", border: 0, display: "block", background: cw.bgSurface }} />
     </div>
   );

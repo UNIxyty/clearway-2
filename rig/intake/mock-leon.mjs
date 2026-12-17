@@ -24,15 +24,21 @@ const snap = JSON.parse(readFileSync(path.join(SCR, "leon-snapshot.json"), "utf8
 const faults = () => { try { return JSON.parse(readFileSync(path.join(SCR, "leon-mock-faults.json"), "utf8")); } catch { return {}; } };
 const log = (e) => appendFileSync(path.join(SCR, "leon-mock-log.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...e }) + "\n");
 const airportByCode = (c) => { const k = String(c).toUpperCase(); const hit = snap.airports[k] ?? Object.values(snap.airports).find((a) => a && (a.code.icao === k || a.code.iata === k)); return hit ?? null; };
-let nextFlight = 90000001, nextTrip = 9000001;
+let nextFlight = 90000001, nextTrip = 9000001; let nextPermit = 5000001;
 const created = []; // { flightNid, tripNid, payload, isCnl, checklist: Map, contacts: [{contactNid, departurePassportNid}] }
 // The address book (phonebook): contacts with passports. Leon's searches match NAMES only (probe, 2026-10-08).
 const contacts = []; let nextContact = 7000001, nextPassport = 3000001, nextPaxRow = 10000001;
+// Crew members and positions (invented). Tests add members through /_rig/seed-crew.
+let nextCrew = 8000001; const crewMembers = [];
+const POSITIONS = [[11, "CPT", "captain"], [12, "FO", "officer"], [13, "FA1", "fa"], [14, "FA2", "fa"]].map(([posNid, name, positionType], i) => ({ posNid, name, positionType, occupation: positionType, order: i + 1 }));
+function crewMember({ given, surname, dateOfBirth = null, nationality = null, passport = null, code = "TST" }) { const c = { crewMemberNid: nextCrew++, code, deleted: false, contact: { name: given, surname, dateOfBirth, nationality: nationality ? { code: nationality } : null }, passportList: passport ? [{ passportNid: nextPassport++, number: passport, expiresDate: null, isDeleted: false }] : [], ratingList: [] }; crewMembers.push(c); return c; }
 const COUNTRIES = [["LVA", "LV", "Latvia"], ["FRA", "FR", "France"], ["DEU", "DE", "Germany"], ["GRC", "GR", "Greece"], ["MLT", "MT", "Malta"], ["AUT", "AT", "Austria"], ["ESP", "ES", "Spain"], ["CZE", "CZ", "Czechia"]].map(([code, codeIso, name]) => ({ code, codeIso, name }));
 const contactOut = (c) => ({ contactNid: c.contactNid, name: c.name, surname: c.surname, middleName: "", genderEnum: c.gender ?? "UNKNOWN", dateOfBirth: c.dateOfBirth ?? null, placeOfBirth: null, isDeleted: false, nationality: c.nationality ? { code: c.nationality, codeIso: COUNTRIES.find((x) => x.code === c.nationality)?.codeIso ?? null, name: COUNTRIES.find((x) => x.code === c.nationality)?.name ?? c.nationality } : null, maskingStatus: { isPassportMasked: false, isProfileDataMasked: false }, passportList: c.passports.map((p) => ({ passportNid: p.passportNid, number: p.number, countryCode: p.country, expiresDate: p.dateOfExpiry ?? null })) });
 function newContact(p) { const c = { contactNid: nextContact++, name: p.name, surname: p.surname, gender: p.gender, dateOfBirth: p.dateOfBirth, nationality: p.nationality, passports: (p.documents?.passportList ?? []).map((d) => ({ passportNid: nextPassport++, ...d })) }; contacts.push(c); return c; }
 const defs = snap.definitions;
-function toFlight(f) { return { flightNid: f.flightNid, tripNid: f.tripNid, flightNo: f.payload.flightNo, startTimeUTC: f.payload.startTimeUTC.replace(/Z?$/, "Z"), endTimeUTC: f.payload.endTimeUTC.replace(/Z?$/, "Z"), isCnl: f.isCnl, creationDateTime: f.at, acft: f.payload.aircraftNid ? { registration: snap.aircraft.find((a) => a.acftNid === f.payload.aircraftNid)?.registration ?? null } : null, startAirport: { code: { icao: airportByCode(f.payload.adepCode)?.code.icao } }, endAirport: { code: { icao: airportByCode(f.payload.adesCode)?.code.icao } }, notes: { ops: f.opsNotes ?? f.payload.opsNotes ?? "" }, passengerList: f.contacts?.length ? { count: f.contacts.length, realCount: f.contacts.length, isDataSourceText: false, isDataSourceContact: true, passengerText: null, passengerListAsText: "", fileList: [], passengerContactList: f.contacts.map((x) => { const c = contacts.find((y) => y.contactNid === x.contactNid); const p = c?.passports.find((y) => y.passportNid === x.departurePassportNid); const out = contactOut(c); return { passengerContactNid: x.passengerContactNid, contact: out, departurePassport: p ? { passportNid: p.passportNid, number: p.number, countryCode: p.country, expiresDate: p.dateOfExpiry ?? null, neverExpires: false, isMasked: false, unavailable: false, surname: p.surname, name: p.name, middleName: "", nationality: out.nationality } : null, arrivalPassport: null, departureTravelDocument: null, arrivalTravelDocument: null, departureNationalId: null, arrivalNationalId: null }; }) } : f.passengerText != null ? { count: f.paxCount, realCount: f.paxCount, isDataSourceText: true, isDataSourceContact: false, passengerText: f.passengerText, passengerListAsText: f.passengerText, passengerContactList: null, fileList: [] } : { count: f.payload.paxNumber ?? 0, realCount: f.payload.paxNumber ?? 0, isDataSourceText: true, isDataSourceContact: false, passengerText: "", passengerListAsText: "", passengerContactList: null, fileList: [] }, crewMemberList: [], trip: { tripNumber: `RIG/${f.tripNid}` }, checklist: { allItems: [...f.checklist.entries()].map(([cdNid, v]) => ({ cdNid, csId: v.csId, comment: v.comment ?? null })) } }; }
+// Leon's trip number (what ops see in Leon, e.g. 11-2026/43): invented from the trip id, the same for a trip's legs
+const tripNumberOf = (tripNid) => `12-2026/${Number(tripNid) % 1000}`;
+function toFlight(f) { return { flightNid: f.flightNid, tripNid: f.tripNid, trip: { tripNumber: tripNumberOf(f.tripNid) }, flightNo: f.payload.flightNo, startTimeUTC: f.payload.startTimeUTC.replace(/Z?$/, "Z"), endTimeUTC: f.payload.endTimeUTC.replace(/Z?$/, "Z"), isCnl: f.isCnl, creationDateTime: f.at, acft: f.payload.aircraftNid ? { registration: snap.aircraft.find((a) => a.acftNid === f.payload.aircraftNid)?.registration ?? null } : null, startAirport: { code: { icao: airportByCode(f.payload.adepCode)?.code.icao } }, endAirport: { code: { icao: airportByCode(f.payload.adesCode)?.code.icao } }, notes: { ops: f.opsNotes ?? f.payload.opsNotes ?? "" }, passengerList: f.contacts?.length ? { count: f.contacts.length, realCount: f.contacts.length, isDataSourceText: false, isDataSourceContact: true, passengerText: null, passengerListAsText: "", fileList: [], passengerContactList: f.contacts.map((x) => { const c = contacts.find((y) => y.contactNid === x.contactNid); const p = c?.passports.find((y) => y.passportNid === x.departurePassportNid); const out = contactOut(c); return { passengerContactNid: x.passengerContactNid, contact: out, departurePassport: p ? { passportNid: p.passportNid, number: p.number, countryCode: p.country, expiresDate: p.dateOfExpiry ?? null, neverExpires: false, isMasked: false, unavailable: false, surname: p.surname, name: p.name, middleName: "", nationality: out.nationality } : null, arrivalPassport: null, departureTravelDocument: null, arrivalTravelDocument: null, departureNationalId: null, arrivalNationalId: null }; }) } : f.passengerText != null ? { count: f.paxCount, realCount: f.paxCount, isDataSourceText: true, isDataSourceContact: false, passengerText: f.passengerText, passengerListAsText: f.passengerText, passengerContactList: null, fileList: [] } : { count: f.payload.paxNumber ?? 0, realCount: f.payload.paxNumber ?? 0, isDataSourceText: true, isDataSourceContact: false, passengerText: "", passengerListAsText: "", passengerContactList: null, fileList: [] }, crewMemberList: [], trip: { tripNumber: `RIG/${f.tripNid}` }, checklist: { allItems: [...f.checklist.entries()].map(([cdNid, v]) => ({ cdNid, csId: v.csId, comment: v.comment ?? null })) } }; }
 function validate(fl, where) {
   for (const k of ["adepCode", "adesCode"]) if (!airportByCode(fl[k])) return { status: 400, errors: [{ message: `Variable "$${where.v}" got invalid value "${fl[k]}" at "${where.path}.${k}"; Argument '${fl[k]}' validation failed with reason 'Its not an airport code'`, locations: [{ line: 1, column: 10 }], extensions: { category: "argumentValidation" } }] };
   if (Date.parse(fl.startTimeUTC) >= Date.parse(fl.endTimeUTC)) return { status: 400, errors: [{ message: "Argument 'startTimeUTC' validation failed with reason 'Start time cannot be later or equal then end time'", locations: [{ line: 1, column: 41 }], path: [where.op], extensions: { category: "argumentValidation" } }] };
@@ -50,15 +56,17 @@ const reply = (res, status, body) => { res.writeHead(status, { "content-type": "
 http.createServer(async (req, res) => {
   let b = ""; for await (const c of req) b += c;
   if (req.url.startsWith("/access_token/refresh")) { res.writeHead(200, { "content-type": "text/plain" }); return res.end("rig-mock-leon-access-token-" + "x".repeat(40)); }
+  if (req.url === "/_rig/forget-flights") { const { flightNo, aircraftNid } = JSON.parse(b || "{}"); const n = created.length; for (let i = created.length - 1; i >= 0; i -= 1) if ((flightNo ?? []).includes(created[i].payload.flightNo) || (aircraftNid && Number(created[i].payload.aircraftNid) === Number(aircraftNid))) created.splice(i, 1); return reply(res, 200, { forgotten: n - created.length }); } // tests: a suite run twice starts clean
   if (req.url === "/_rig/flights") return reply(res, 200, created.map(toFlight));
   if (req.url === "/_rig/contacts") return reply(res, 200, contacts.map(contactOut)); // tests: the address book
   if (req.url === "/_rig/seed-contact") { const c = newContact(JSON.parse(b || "{}")); return reply(res, 200, contactOut(c)); } // tests: a contact ops created by hand
+  if (req.url === "/_rig/seed-crew") return reply(res, 200, crewMember(JSON.parse(b || "{}"))); // tests: a crew member ops added by hand
   if (req.url === "/_rig/set-flight") { const { flightNid, isCnl, startTimeUTC } = JSON.parse(b || "{}"); const f = created.find((x) => x.flightNid === Number(flightNid)); if (f) { if (isCnl !== undefined) f.isCnl = isCnl; if (startTimeUTC) f.payload = { ...f.payload, startTimeUTC }; } return reply(res, f ? 200 : 404, { ok: !!f }); } // tests: Leon changed by hand
   if (req.url === "/_rig/edit-passenger-text") { const { flightNid, text } = JSON.parse(b || "{}"); const f = created.find((x) => x.flightNid === Number(flightNid)); if (f) f.passengerText = text; return reply(res, f ? 200 : 404, { ok: !!f }); } // tests: someone edits the list in Leon   // tests: what the mock holds, checklist included
   if (!req.url.startsWith("/api/graphql")) return reply(res, 404, { errors: [{ message: "not in the mock" }] });
   const { query = "", variables = {} } = JSON.parse(b || "{}");
   const q = query.replace(/\s+/g, " ");
-  const textless = (v) => JSON.parse(JSON.stringify(v ?? {}, (k, x) => (typeof x === "string" && ["text", "opsNotes", "name", "surname", "knownAs", "number", "dateOfBirth", "dateOfExpiry", "middleName", "wildcard"].includes(k) ? { sha256: createHash("sha256").update(x).digest("hex").slice(0, 16), length: x.length } : x)));
+  const textless = (v) => JSON.parse(JSON.stringify(v ?? {}, (k, x) => (typeof x === "string" && ["text", "opsNotes", "name", "surname", "knownAs", "number", "dateOfBirth", "dateOfExpiry", "middleName", "wildcard", "firstName", "lastName"].includes(k) ? { sha256: createHash("sha256").update(x).digest("hex").slice(0, 16), length: x.length } : x)));
   if (/mutation/.test(q)) log({ q: q.slice(0, 240), variables: textless(variables) });
   try {
     if (q.includes("countriesByWildcard")) { const w = String(variables.w ?? "").toUpperCase(); return reply(res, 200, { data: { countriesByWildcard: COUNTRIES.filter((c) => c.name.toUpperCase().includes(w) || c.code === w || c.codeIso === w) } }); }
@@ -85,12 +93,19 @@ http.createServer(async (req, res) => {
       for (const k of ["name", "surname", "gender", "dateOfBirth", "nationality"]) if (p[k] !== undefined) c[k] = p[k];
       return reply(res, 200, { data: { phonebook: { personUpdate: { value: contactOut(c) } } } });
     }
-    if (q.includes("addPassengersToList(")) { // REPLACES the flight's list (seen on the real Leon)
+    if (q.includes("addPassengersToList(")) { // ADDS to the flight's list (Leon's sandbox, 2026-12-16); a contact already on it stays once
       const f = created.find((x) => x.flightNid === Number(variables.f));
       if (!f) return reply(res, 200, { data: null, errors: [{ message: "Flight not found", extensions: { category: "businessLogic" } }] });
       if ((faults().hangPassengerList ?? []).includes(f.payload.flightNo)) await new Promise((r) => setTimeout(r, faults().hangMs ?? 60000));
-      f.contacts = (variables.l ?? []).map((x) => ({ contactNid: Number(x.contactNid), departurePassportNid: x.departurePassportNid ?? null, passengerContactNid: nextPaxRow++ })); f.passengerText = null;
+      const put = (variables.l ?? []).map((x) => ({ contactNid: Number(x.contactNid), departurePassportNid: x.departurePassportNid ?? null, passengerContactNid: nextPaxRow++ }));
+      f.contacts = [...(f.contacts ?? []).filter((c) => !put.some((x) => x.contactNid === c.contactNid)), ...put]; f.passengerText = null;
       return reply(res, 200, { data: { passengerList: { addPassengersToList: { count: f.contacts.length, realCount: f.contacts.length, isDataSourceContact: true, passengerContactList: f.contacts.map((x) => ({ contact: { contactNid: x.contactNid } })) } } } });
+    }
+    if (q.includes("removePassengersFromList(")) {
+      const f = created.find((x) => x.flightNid === Number(variables.f));
+      if (!f) return reply(res, 200, { data: null, errors: [{ message: "Flight not found", extensions: { category: "businessLogic" } }] });
+      const off = new Set((variables.c ?? []).map(Number)); f.contacts = (f.contacts ?? []).filter((c) => !off.has(c.contactNid));
+      return reply(res, 200, { data: { passengerList: { removePassengersFromList: { count: f.contacts.length, passengerContactList: f.contacts.map((x) => ({ contact: { contactNid: x.contactNid } })) } } } });
     }
     if (q.includes("savePassengerText(")) {
       const f = created.find((x) => x.flightNid === Number(variables.f));
@@ -106,10 +121,38 @@ http.createServer(async (req, res) => {
         const f = created.find((x) => x.flightNid === Number(u.flightNid));
         if (!f) return reply(res, 200, { data: null, errors: [{ message: "Flight not found", extensions: { category: "businessLogic" } }] });
         if ((faults().refuseCrewNotes ?? []).includes(f.payload.flightNo)) return reply(res, 200, { data: null, errors: [{ message: "Flight is locked by another user", extensions: { category: "businessLogic" } }] });
-        if (u.opsNotes !== undefined) f.opsNotes = u.opsNotes; out.push({ flightNid: f.flightNid });
+        if (u.opsNotes !== undefined) f.opsNotes = u.opsNotes;
+        // Intake v2: the flight's own values (an update of an existing flight); the same flight, never a new one
+        for (const k of ["flightNo", "startTimeUTC", "endTimeUTC", "adepCode", "adesCode", "aircraftNid"]) if (u[k] !== undefined) f.payload = { ...f.payload, [k]: u[k] };
+        out.push({ flightNid: f.flightNid, tripNid: f.tripNid });
       }
       return reply(res, 200, { data: { flights: { flightListUpdate: out } } });
     }
+    // Intake v2 (2026-12-16): crew members, positions, who is on a flight, and taking services off. Shapes from Leon's public
+    // reference. Faults: refuseCrewAssign [loginNid], refuseRemoveOpsItems true.
+    if (q.includes("crewMemberListByWildcard")) { const w = String(variables.w ?? "").toLowerCase(); return reply(res, 200, { data: { crewList: { crewMemberListByWildcard: crewMembers.filter((c) => !w || `${c.contact.name} ${c.contact.surname}`.toLowerCase().includes(w)) } } }); }
+    if (q.includes("usedPositionList")) return reply(res, 200, { data: { operator: { usedPositionList: POSITIONS } } });
+    if (q.includes("crewPanel{ crew{ assign(")) {
+      if (variables.l.some((x) => (faults().refuseCrewAssign ?? []).includes(Number(x.loginNid)))) return reply(res, 200, { data: { crewPanel: { crew: { assign: { errorList: [{ message: "Crew member has no valid rating for this aircraft", category: "businessLogic" }] } } } } });
+      for (const x of variables.l) { const f = created.find((y) => y.flightNid === Number(x.flightNid)); if (!f) continue; f.crew = (f.crew ?? []).filter((c) => c.loginNid !== Number(x.loginNid) && c.posNid !== Number(x.positionNid)); f.crew.push({ loginNid: Number(x.loginNid), posNid: Number(x.positionNid) }); }
+      return reply(res, 200, { data: { crewPanel: { crew: { assign: { value: true } } } } });
+    }
+    if (q.includes("crewPanel{ crew{ deleteFromFlight(")) { for (const x of variables.l ?? []) { const f = created.find((y) => y.flightNid === Number(x.flightNid)); if (f) f.crew = (f.crew ?? []).filter((c) => c.loginNid !== Number(x.loginNid)); } return reply(res, 200, { data: { crewPanel: { crew: { deleteFromFlight: true } } } }); }
+    if (q.includes("crewMember{ create(")) { const d = variables.d ?? {}; const c = crewMember({ given: d.firstName, surname: d.lastName, dateOfBirth: d.dateOfBirth, nationality: d.nationality, code: d.trigram }); return reply(res, 200, { data: { crewMember: { create: { __typename: "NonNullCrewMemberValue", value: { crewMemberNid: c.crewMemberNid } } } } }); }
+    if (q.includes("crewMemberList{ loginNid posNid")) { const f = created.find((x) => x.flightNid === Number(variables.n)); return reply(res, 200, { data: { flight: f ? { flightNid: f.flightNid, acftType: null, crewMemberList: (f.crew ?? []).map((c) => ({ ...c, position: { name: POSITIONS.find((p) => p.posNid === c.posNid)?.name ?? null } })), passengerList: { count: (f.contacts ?? []).length, passengerContactList: (f.contacts ?? []).map((c) => ({ contact: { contactNid: c.contactNid } })) } } : null } }); }
+    if (q.includes("removeOpsItems(")) { const f = created.find((x) => x.flightNid === Number(variables.f)); if (faults().refuseRemoveOpsItems) return reply(res, 200, { data: null, errors: [{ message: "Checklist is locked by another user", extensions: { category: "businessLogic" } }] }); for (const n of variables.i ?? []) f?.checklist.delete(Number(n)); return reply(res, 200, { data: { checklist: { removeOpsItems: true } } }); }
+    // Intake v2 (2026-12-13): permit records with a country, and the schema read the agent builds its permit input from.
+    // The shapes follow Leon's public reference; they are NOT captured from the real Leon (the sandbox proof does that).
+    if (q.includes("__type") && q.includes("LegPermitInput")) { const S = (name, n = "String") => ({ name, type: { kind: "NON_NULL", name: null, ofType: { kind: "SCALAR", name: n } } }); return reply(res, 200, { data: { __type: { inputFields: [...["number", "validity", "entryPoint", "exitPoint", "supplier", "notes", "permitStatus"].map((n) => S(n)), S("revalidation", "Boolean"), S("shortNotice72h", "Boolean")] } } }); }
+    if (q.includes("createFlightPermit(")) {
+      const f = created.find((x) => x.flightNid === Number(variables.f));
+      if (!f) return reply(res, 200, { data: null, errors: [{ message: "Flight not found", extensions: { category: "businessLogic" } }] });
+      if ((faults().refusePermitCountry ?? []).includes(variables.c)) return reply(res, 200, { data: null, errors: [{ message: "Permit for this country cannot be created", extensions: { category: "businessLogic" } }] });
+      const p = { legPermitNid: nextPermit++, type: variables.t, country: variables.c, number: variables.p?.number ?? "", permitStatus: variables.p?.permitStatus ?? "RQS", notes: variables.p?.notes ?? "" };
+      (f.permits ??= []).push(p); return reply(res, 200, { data: { flightPermits: { createFlightPermit: { legPermitNid: p.legPermitNid, number: p.number, permitStatus: p.permitStatus } } } });
+    }
+    if (q.includes("deleteFlightPermit(")) { for (const f of created) f.permits = (f.permits ?? []).filter((p) => p.legPermitNid !== Number(variables.n)); return reply(res, 200, { data: { flightPermits: { deleteFlightPermit: true } } }); }
+    if (q.includes("landingPermits")) { const f = created.find((x) => x.flightNid === Number(variables.n)); const out = (t) => (f?.permits ?? []).filter((p) => p.type === t).map((p) => ({ legPermitNid: p.legPermitNid, number: p.number, permitStatus: p.permitStatus, notes: p.notes, country: { code: p.country } })); return reply(res, 200, { data: { flight: f ? { flightNid: f.flightNid, landingPermits: out("landing"), overflightPermits: out("overflight") } : null } }); }
     if (q.includes("airportByCode")) { const a = airportByCode(variables.c); return reply(res, 200, { data: { airportByCode: a } }); }
     if (q.includes("aircraftList")) return reply(res, 200, { data: { aircraftList: snap.aircraft } });
     if (q.includes("getAvailableDefinitions")) return reply(res, 200, { data: { checklist: { getAvailableDefinitions: defs } } });

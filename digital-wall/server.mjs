@@ -14,7 +14,8 @@ import {
 } from "./lib/voice-readout.mjs";
 import { authenticateRequest, authEnabled, authMisconfigured, describeAuthPosture, MOCK_USER } from "./lib/auth.mjs";
 import { scopeFor } from "../lib/clients/scope.mjs";
-import { clientReadRefusal, scopePayload, flightInfoForClient, clientStreamFilter, clientFlight, clientRow, NOT_ON_ACCOUNT, CLIENT_WRITES } from "./lib/client-scope.mjs";
+import { filterServiceItems } from "../shared/service-status.mjs";
+import { clientReadRefusal, scopePayload, flightInfoForClient, clientStreamFilter, clientFlight, clientRow, clientWeather, NOT_ON_ACCOUNT, CLIENT_WRITES } from "./lib/client-scope.mjs";
 import { assertRigSafe } from "./lib/rig-guard.mjs";
 import { resolveRoleKey } from "./lib/roles.mjs";
 import { endpointFor, isWriteMethod } from "../lib/permissions/catalogue.mjs";
@@ -30,6 +31,7 @@ import {
   validateDeviceToken,
 } from "./lib/devices.mjs";
 import { JsonFileStore, PORTAL_SHARED } from "./lib/json-store.mjs";
+import { searchAirports, airportsByCode, iataOf, tidyPhonePrefs } from "./lib/airport-info.mjs";
 import { ImportantStore } from "./lib/important-store.mjs";
 import { CaaStore } from "./lib/caa-store.mjs";
 import { getNotams, portalConfigured, resolveAipPdf, streamAipPdf } from "./lib/portal-client.mjs";
@@ -224,6 +226,30 @@ const DEFAULT_CLOCKS = [
   { label: "UTC", timeZone: "UTC" },
 ];
 const clocksStore = new JsonFileStore("display-clocks.json", { clocks: DEFAULT_CLOCKS });
+// One person's phone settings that follow the account (2026-12-13): { byAccount: { "<email>": { listSpan, recentAirports } } }.
+// Read and written only as the signed-in person's own entry (GET/PUT /api/phone/prefs), for staff and for clients.
+const phonePrefsStore = new JsonFileStore("phone-prefs.json", { byAccount: {} });
+const phonePrefsOwner = (requestUser) => (requestUser?.device ? "" : String(requestUser?.email || "").toLowerCase());
+async function phonePrefsRead(res, requestUser) {
+  const own = phonePrefsOwner(requestUser);
+  if (!own) { sendJson(res, { ok: false, error: "Not found" }, 404); return; }
+  const all = await phonePrefsStore.read();
+  sendJson(res, { ok: true, prefs: tidyPhonePrefs(all?.byAccount?.[own]) });
+}
+async function phonePrefsWrite(req, res, requestUser) {
+  const own = phonePrefsOwner(requestUser);
+  if (!own) { sendJson(res, { ok: false, error: "Not found" }, 404); return; }
+  let body;
+  try { body = await readJsonBody(req); } catch { sendJson(res, { ok: false, error: "Couldn't read what was sent. Nothing was saved." }, 400); return; }
+  const sent = body?.prefs && typeof body.prefs === "object" ? body.prefs : {};
+  const all = await phonePrefsStore.read();
+  const mine = tidyPhonePrefs(all?.byAccount?.[own]);
+  const next = tidyPhonePrefs({ ...mine, ...("listSpan" in sent ? { listSpan: sent.listSpan } : null), ...("recentAirports" in sent ? { recentAirports: sent.recentAirports } : null) });
+  try {
+    await phonePrefsStore.update((cur) => ({ ...cur, byAccount: { ...(cur?.byAccount ?? {}), [own]: next }, updatedAt: new Date().toISOString() }));
+  } catch (error) { sendFailure(res, 500, "Couldn't save the setting. Try again in a minute.", "phone-prefs", error); return; }
+  sendJson(res, { ok: true, prefs: next });
+}
 // Bug report 7 item 2: which clock is LOCAL is picked in Settings (the clock's "Set local"), never inferred from
 // the browser or the server's own zone — a wall moved, or a server in another zone, must not change what is
 // highlighted. Until someone has picked (the saved list has never recorded a choice), the clock in the station's
@@ -1002,6 +1028,8 @@ const server = http.createServer(async (req, res) => {
         // A client's view settings (2026-11-11): the look of THEIR timeline — the same knobs the ops wall's display
         // settings hold (CLIENT_VIEW_KEYS: sizing, spacing, chips, colours, font), on their own account's profile in
         // the same file, read and written here only. Never the big screen, never another profile, never the window.
+        if (pathname === "/api/phone/prefs" && req.method === "GET") { await phonePrefsRead(res, requestUser); return; }
+        if (pathname === "/api/phone/prefs" && req.method === "PUT") { await phonePrefsWrite(req, res, requestUser); return; }
         if (pathname === "/api/client/view") {
           const own = String(requestUser?.email || "").toLowerCase();
           if (!own) { sendJson(res, NOT_ON_ACCOUNT, 404); return; }
@@ -1044,6 +1072,11 @@ const server = http.createServer(async (req, res) => {
           requestUser = { ...requestUser, clientPieces: pieces };
         }
         if (pathname === "/api/stream") requestUser = { ...requestUser, streamFilter: clientStreamFilter(clientScope, timelineService, requestUser?.email) };
+        if (pathname === "/api/flight-services") {
+          // one of THEIR flights only, and only the filtered list (scopePayload): outside scope the flight does not exist
+          const found = timelineService.getFlightByNid(url.searchParams.get("flightNid"), url.searchParams.get("oprId") || "");
+          if (!found || !flightInfoForClient(found, clientScope)) { sendJson(res, NOT_ON_ACCOUNT, 404); return; }
+        }
         if (pathname === "/api/flight-passengers") {
           // one of THEIR flights only: outside scope the flight does not exist (404), as /api/flight-info answers
           const found = timelineService.getFlightByNid(url.searchParams.get("flightNid"), url.searchParams.get("oprId") || "");
@@ -1064,6 +1097,9 @@ const server = http.createServer(async (req, res) => {
             out = { ...out };
             if (!p.notams) drop(["notams", "depNotams", "arrNotams"]);
             if (!p.weather) drop(["weather", "depWeather", "arrWeather"]);
+            // with the Weather switch: each airport's weather as a client's, a list of fields (the METAR and the TAF as
+            // published among them, 2026-12-14); without it, nothing of the weather at all (dropped above)
+            else if (out.weather && typeof out.weather === "object") out.weather = { dep: clientWeather(out.weather.dep), arr: clientWeather(out.weather.arr) };
             if (!p.aip) drop(["aip", "depAip", "arrAip"]);
             if (!p.radar) drop(["radar", "position", "track"]);
             drop(["checks", "limitations", "important"]);
@@ -1450,6 +1486,32 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // ── The phone's own settings that follow the account (2026-12-13); a client's are answered in the client block. ──
+    if (pathname === "/api/phone/prefs" && req.method === "GET") { await phonePrefsRead(res, requestUser); return; }
+    if (pathname === "/api/phone/prefs" && req.method === "PUT") { await phonePrefsWrite(req, res, requestUser); return; }
+
+    // ── Airport info (the phone's rail, 2026-12-13): any airport, on the schedule or not. Staff only: neither path is
+    // on a client's list (lib/client-scope.mjs CLIENT_READS), so a client is answered 404 before this. ──
+    if (pathname === "/api/airport-lookup" && req.method === "GET") {
+      const q = url.searchParams.get("q") || "";
+      // ?codes=EVRA,LOWI: those airports by code, in that order (the page's recent list)
+      const codes = url.searchParams.get("codes");
+      if (codes !== null) { sendJson(res, { ok: true, airports: await airportsByCode(timelineService.airportDirectoryByIcao, codes.split(",")) }); return; }
+      const airports = await searchAirports([...timelineService.airportDirectoryByIcao.values()], q, url.searchParams.get("limit") || 20);
+      sendJson(res, { ok: true, q, airports });
+      return;
+    }
+    if (pathname === "/api/airport-info" && req.method === "GET") {
+      const icao = String(url.searchParams.get("icao") || "").trim().toUpperCase();
+      if (!/^[A-Z0-9]{4}$/.test(icao)) { sendJson(res, { ok: false, error: "An airport is four letters or digits, like EVRA." }, 400); return; }
+      // fresh=1 is the sheet's "Fetch again": the NOTAMs are scraped now and the weather asked again
+      const fresh = url.searchParams.get("fresh") === "1";
+      const row = timelineService.airportDirectoryByIcao.get(icao) ?? null;
+      const [notams, aip, weather, iata] = await Promise.all([getNotams(icao, { fresh }), resolveAipPdf(icao), weatherService.lookup(icao, { fresh }).catch(() => null), iataOf(icao)]);
+      sendJson(res, { ok: true, icao, iata, name: row?.name ?? "", country: row?.country ?? "", notams, weather, aip: { available: Boolean(aip?.available), cached: Boolean(aip?.cached) }, readAt: new Date().toISOString() });
+      return;
+    }
+
     // ── Airport coordinates (2026-11-10): lat/lon for the flight map, from data/airport-coords.json (shared-data). ──
     if (pathname === "/api/geo/coords" && req.method === "GET") {
       const asked = String(url.searchParams.get("icao") || "").toUpperCase().split(",").map((x) => x.trim()).filter((x) => /^[A-Z0-9]{4}$/.test(x)).slice(0, 12);
@@ -1460,13 +1522,27 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // ── Every active operator's whole Leon fleet (2026-12-13): Admin › Clients' aircraft picker. Staff only: the path
+    // is on no client's list (lib/client-scope.mjs CLIENT_READS). ──
+    if (pathname === "/api/fleet" && req.method === "GET") {
+      const operators = await operatorsStore.listOperators({ includeInactive: false });
+      const names = new Map(operators.map((o) => [String(o.oprId), o.name ?? o.oprId]));
+      const fleet = await timelineService.getFleet([...names.keys()]);
+      sendJson(res, { ok: true, aircraft: fleet.map((a) => ({ ...a, operatorName: names.get(String(a.oprId)) ?? a.oprId })) });
+      return;
+    }
+
     if (pathname === "/api/flight-services" && req.method === "GET") {
       const found = timelineService.getFlightByNid(url.searchParams.get("flightNid"), url.searchParams.get("oprId") || "");
       if (!found) { sendJson(res, { ok: false, error: "That flight is not on the wall any more." }, 404); return; }
       const oprId = found.aircraft?.oprId || url.searchParams.get("oprId") || undefined;
       try {
-        const items = await timelineService.getFlightServices(found.flight.flightNid ?? url.searchParams.get("flightNid"), oprId);
-        sendJson(res, { ok: true, items, readAt: new Date().toISOString() });
+        const nid = found.flight.flightNid ?? url.searchParams.get("flightNid");
+        const [items, permits] = await Promise.all([timelineService.getFlightServices(nid, oprId), timelineService.getFlightPermits(nid, oprId)]);
+        // `filtered` is the filtered list (not named "services": that key is on the never-list of a client's flight) (shared/service-status.mjs): the phone's Service status and the ONLY part a
+        // client is ever sent (lib/client-scope.mjs cuts `items`, Leon's raw rows, from a client's answer)
+        const filtered = { ...filterServiceItems(items, { permits }), route: { adep: found.flight.adep ?? null, ades: found.flight.ades ?? null } };
+        sendJson(res, { ok: true, items, filtered, readAt: new Date().toISOString() });
       } catch (error) {
         sendFailure(res, 502, "Couldn't read this flight's services from Leon. Try again in a minute.", "flight-services", error);
       }
@@ -1499,6 +1575,10 @@ const server = http.createServer(async (req, res) => {
       // resync keep the cache warm; the tab serves whatever is cached, for
       // the same two-day span the pills use.
       const wxToday = timelineService.weatherEligible(found.flight);
+      // an entry stored before the TAF was read (2026-12-13) is asked for again once, so the sheet has the TAF the same
+      // day; after that the stored entry is served as before
+      const wxOf = async (icao) => { const have = weatherService.summaryOf(icao); return have && !("tafText" in have) ? weatherService.lookup(icao).catch(() => have) : have; };
+      const [depWx, arrWx] = await Promise.all([wxToday && depIcao ? wxOf(depIcao) : null, wxToday && arrIcao ? wxOf(arrIcao) : null]);
       sendJson(res, {
         ok: true,
         portalConfigured: portalConfigured(),
@@ -1506,8 +1586,8 @@ const server = http.createServer(async (req, res) => {
         aircraft: found.aircraft,
         notams: { dep: depNotams, arr: arrNotams },
         weather: {
-          dep: wxToday && depIcao ? weatherService.summaryOf(depIcao) : null,
-          arr: wxToday && arrIcao ? weatherService.summaryOf(arrIcao) : null,
+          dep: depWx,
+          arr: arrWx,
         },
         aip: { dep: depAip, arr: arrAip },
       });

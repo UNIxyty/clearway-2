@@ -41,9 +41,18 @@ values where they are shown inside the app. It sets no `data-theme`; it follows 
 
 Opening a flight makes no history entry and leaves the address alone; a page (Settings, Account, a staff page) is one
 step of Back. Staff reach NOTAM check, Limits, Important and More (Operators, Aircraft, CAA details, Reports, Wall
-settings, Service status, Notifications, Phone settings, and the links to the portal's pages) from the rail's Menu. A
-client has Timeline, Flights, Settings and Account and nothing of the staff's: no checks, no service status, no
-limitations, no documents, and the staff code is not downloaded for them.
+settings, Service status, Notifications, and the links to the portal's pages) and Settings from the rail's Menu, and
+Airport info from the rail. Account is a section of Settings. A client has Timeline, Flights and Settings and nothing of
+the staff's: no checks, no limitations, no documents, no Airport info and no AIP button; the Services row only with
+their Service status switch, from the filtered list. The staff code is not downloaded for them.
+
+Phone v4 (December 2026): a tap on an airport opens the Airport sheet (METAR, TAF, NOTAMs in force; staff also the
+stored AD 2 PDF); Flightradar24 replaces the map (`src/phone/core/flags.js` `LIVE_MAP` brings the map back); the Flights
+list shows Day, Week or All. That choice and the recent airports are kept on the account (the wall's
+`/api/phone/prefs`, `data/phone-prefs.json`).
+
+The wall's pages only read the sign-in cookie. `services/session.js` asks the portal's `/api/auth/keep` to renew it when
+the phone comes back to the foreground and every four minutes while it is open, so a locked phone comes back signed in.
 
 What is the phone's own, stored per person on that phone (`cw3-phone-prefs:<email>`; a list the old phone wall kept
 under `mw-phone-prefs:<email>` is taken over once): the world clocks, the view and range it opens in, keep-awake and
@@ -229,13 +238,13 @@ the display redirect for a person upright and sideways (to the phone app), and n
 portal, timeline or old phone token under `src/phone/`); every old address leads to the phone app once and a
 registered screen stays on the display; the timeline and the flight as the old phone wall behaved (rows, ranges,
 filter, notifications, loading, failed, not live and empty states, the clocks, keep-awake; the open flight, its
-airports, passengers and documents, limitations, the map, service status, the five checks and Mark checked, a deep
+airports, passengers and documents, limitations, the Flightradar24 link, service status, the five checks and Mark checked, a deep
 link and a flight that is gone); every staff page and sheet reached by taps; what is kept on the phone; a part that
 breaks says "This part failed." with Reload while the rest works; and every screen at 390 and 360 px, light and dark:
 no overlap, nothing cut off, 44 px targets, fields of 16 px or more, zoom not blocked, everything scrolls.
 `node --env-file=.env.rig rig/mobile/phone-v3-client-check.mjs` (a client, the sign-in shell `:3989`): only the
 granted aircraft; a flight outside the grants reads like one that never was; no staff control, word or request (every
-file and API path the browser asked for is looked at); the switches (weather, NOTAMs, map, passenger names) each take
+file and API path the browser asked for is looked at); the switches (weather, NOTAMs, flight radar, passenger names) each take
 their part away; the start page and the filter are saved on the account; `?view=flights` and `#account` are
 honoured and staff page names ignored; the support address shows when the setting has one; the same phone rules on
 every client screen. Both use `rig/mobile/phone-v3-lib.mjs`. `rig/stage1-check.mjs` § 6 holds the phone app to the

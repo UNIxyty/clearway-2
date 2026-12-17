@@ -218,7 +218,7 @@ async function typeWord(page, locator, word, what) {
 // status are retired with Documents and Airport & AIP search. The page neither shows nor saves a retired one, whatever
 // the row stores and whatever a request carries; the decision log still says what an OLD decision granted. ──
 {
-  const RETIRED_LABELS = ["Limitations", "Important notices", "CAA details", "Service status", "NOTAM check status", "Documents", "Airport & AIP search"];
+  const RETIRED_LABELS = ["Limitations", "Important notices", "CAA details", /* "Service status" is a switch again since 2026-12-13, under the new key "services" */ "NOTAM check status", "Documents", "Airport & AIP search"];
   const adminCookie = `${cookie(admin).name}=${cookie(admin).value}`;
   const storedSwitches = async () => (await (await svc(`/rest/v1/clients?id=eq.${approvedRow.id}&select=switches`)).json())?.[0]?.switches ?? null;
   const before = await storedSwitches();
@@ -226,7 +226,16 @@ async function typeWord(page, locator, word, what) {
   // what the server tells the page
   const list = await fetch(`${B}/api/admin/clients`, { headers: { cookie: adminCookie } }); const listed = await list.json().catch(() => ({}));
   const offered = (listed.catalogue?.switches ?? []).map((x) => x.key);
-  ok(list.status === 200 && offered.join(",") === SWITCH_KEYS.join(",") && SWITCH_KEYS.length === 4, "server: the page is offered the four switches that exist and no retired one", `${list.status} ${offered.join(",")}`);
+  ok(list.status === 200 && offered.join(",") === SWITCH_KEYS.join(",") && SWITCH_KEYS.length === 5, "server: the page is offered the five switches that exist (Service status since 2026-12-13) and no retired one", `${list.status} ${offered.join(",")}`);
+  { // the aircraft picker's list (2026-12-14): each operator's WHOLE Leon fleet, not only the aircraft with flights
+    const catR = await fetch(`${B}/api/admin/clients/catalogue`, { headers: { cookie: adminCookie } }); const catJ = await catR.json().catch(() => ({}));
+    const fleetR = await fetch(`${B}/digital-wall/api/fleet`, { headers: { cookie: adminCookie, authorization: `Bearer ${admin.access_token}` } }); const fleetJ = await fleetR.json().catch(() => ({}));
+    const bareOf = (r) => String(r ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const inCat = new Set((catJ.registrations ?? []).map((a) => bareOf(a.registration)));
+    const missing = (fleetJ.aircraft ?? []).filter((a) => !inCat.has(bareOf(a.registration))).map((a) => a.registration);
+    ok(catR.status === 200 && fleetR.status === 200 && (fleetJ.aircraft ?? []).length > 0 && missing.length === 0, "server: the picker's list holds every aircraft of every operator's Leon fleet (the wall's /api/fleet)", `${catR.status} ${fleetR.status} · fleet ${(fleetJ.aircraft ?? []).length} · missing ${missing.slice(0, 4).join(",")}`);
+    ok((fleetJ.aircraft ?? []).every((a) => a.registration && a.oprId && a.operatorName), "server: each fleet aircraft names its registration and operator");
+  }
   const mine = (listed.clients ?? []).find((c) => c.id === approvedRow.id);
   ok((mine?.switches ?? []).join(",") === "flight_board,weather", "server: the client is listed with today's switches only (the stored retired ones are dropped on read)", (mine?.switches ?? []).join(","));
   // two OLD decisions, as the log holds them from before the retirement. Decisions are append-only and the page lists
@@ -246,13 +255,13 @@ async function typeWord(page, locator, word, what) {
   if (there) {
     await settled(page);
     const dots = await row.locator(".cl-approved-wide-grid").evaluate((el) => ({ n: el.children.length, label: el.getAttribute("aria-label"), titles: [...el.children].map((c) => c.getAttribute("title")).join(" | "), cols: getComputedStyle(el).gridTemplateColumns.split(" ").length, shown: getComputedStyle(el).display })).catch(() => null);
-    ok(dots?.n === 4 && dots.label === "2 of 4 switches" && (dots.shown === "none" || dots.cols === 4), "switches: the row draws four dots, one per switch that exists, and says “2 of 4 switches”", JSON.stringify(dots));
+    ok(dots?.n === 5 && dots.label === "2 of 5 switches" && (dots.shown === "none" || dots.cols === 5), "switches: the row draws five dots, one per switch that exists, and says “2 of 5 switches”", JSON.stringify(dots));
     const head = await page.locator(".cl-approved-head span.grid").evaluate((el) => [...el.children].map((c) => c.getAttribute("title")).join(" | ")).catch(() => "");
-    ok(head === "Flight board | Weather | NOTAM information | Flight radar", "switches: the table's heading has the four icons, in order", head);
+    ok(head === "Flight board | Weather | NOTAM information | Flight radar | Service status", "switches: the table's heading has the five icons, in order", head);
     await row.locator("[data-change]").click();
     const ed = page.locator(`[data-client-editor="${approvedRow.id}"]`); await ed.waitFor({ timeout: 10000 }).catch(() => {});
     const shown = await ed.locator("[role=switch][data-switch]").evaluateAll((els) => els.map((e) => `${e.getAttribute("data-switch")}=${e.getAttribute("aria-checked")}`));
-    ok(shown.join(",") === "flight_board=true,weather=true,notams=false,radar=false", "switches: the editor shows the four switches and no other; the stored retired ones are not on", shown.join(","));
+    ok(shown.join(",") === "flight_board=true,weather=true,notams=false,radar=false,services=false", "switches: the editor shows the five switches and no other; the stored retired ones are not on, and the old service_status key does not turn Service status on", shown.join(","));
     const edText = await ed.innerText().catch(() => "");
     const named = RETIRED_LABELS.filter((l) => edText.includes(l));
     ok(edText.length > 0 && named.length === 0 && !/\bREFERENCE\b/.test(edText), "switches: the editor names no retired switch and has no empty REFERENCE group", `${named.join(", ")}${/\bREFERENCE\b/.test(edText) ? " · REFERENCE heading" : ""}`);

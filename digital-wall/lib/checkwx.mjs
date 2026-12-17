@@ -71,6 +71,52 @@ export async function getMetar(icao, { fresh = false } = {}) {
   return result;
 }
 
+/**
+ * The TAF of one ICAO, as published (2026-12-13: the phone's Airport sheet shows it under the METAR).
+ * Returns { ok: true, text: "TAF …" | null } — null means no TAF is published for the station, a value, not an error.
+ * One CheckWX call per airport per refresh, cached like the METAR.
+ */
+const tafCache = new Map(); // icao -> { value, expiresAtMs }
+export async function getTaf(icao, { fresh = false } = {}) {
+  const code = String(icao || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(code)) return { ok: false, error: REASONS.badIcao() };
+  if (!checkwxConfigured()) return { ok: false, error: REASONS.weatherUnavailable() };
+  const hit = tafCache.get(code);
+  if (!fresh && hit && Date.now() < hit.expiresAtMs) return hit.value;
+  let result;
+  try {
+    const response = await fetch(`${baseUrl()}/taf/${code}`, { headers: { "X-API-Key": apiKey() }, signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) {
+      console.error(`[checkwx] TAF ${code} failed (${response.status}):`, (await response.text()).slice(0, 300));
+      result = { ok: false, error: REASONS.weatherUnavailable() };
+    } else {
+      const first = (await response.json())?.data?.[0] ?? null;
+      const text = typeof first === "string" ? first : typeof first?.raw_text === "string" ? first.raw_text : null;
+      result = { ok: true, text: text ? text.trim().slice(0, 4000) : null };
+    }
+  } catch (error) {
+    console.error(`[checkwx] TAF ${code} failed:`, errorDetail(error));
+    result = { ok: false, error: REASONS.weatherUnavailable() };
+  }
+  tafCache.set(code, { value: result, expiresAtMs: Date.now() + (result.ok ? ttlMs() : 60_000) });
+  return result;
+}
+
+/** One airport's stored entry: the METAR summary, the TAF beside it, and when both were asked for. */
+async function entryFor(icao, { fresh }) {
+  const result = await getMetar(icao, { fresh });
+  // the TAF never decides the METAR's fate: its failure is its own flag, and the METAR is kept
+  const taf = await getTaf(icao, { fresh }).catch(() => ({ ok: false }));
+  return {
+    ...(result.ok ? summarizeMetar(result.data) ?? { category: null } : { category: null }),
+    error: result.ok ? null : result.error,
+    noData: result.ok && !result.data ? true : undefined,
+    tafText: taf.ok ? taf.text : null,
+    tafFailed: taf.ok ? undefined : true,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
 /** Compact summary of a decoded CheckWX station for the overlay/pills. */
 export function summarizeMetar(decoded) {
   if (!decoded) return null;
@@ -126,13 +172,7 @@ export class CheckwxWeatherService {
     const unique = [...new Set((icaos ?? []).map((i) => String(i || "").trim().toUpperCase()).filter((i) => /^[A-Z0-9]{4}$/.test(i)))];
     let refreshed = 0;
     for (const icao of unique) {
-      const result = await getMetar(icao, { fresh });
-      this.byIcao[icao] = {
-        ...(result.ok ? summarizeMetar(result.data) ?? { category: null } : { category: null }),
-        error: result.ok ? null : result.error,
-        noData: result.ok && !result.data ? true : undefined,
-        fetchedAt: new Date().toISOString(),
-      };
+      this.byIcao[icao] = await entryFor(icao, { fresh });
       refreshed += 1;
     }
     await this.store.write({ byIcao: this.byIcao, dailyFiredFor: this.dailyFiredFor, updatedAt: new Date().toISOString() });
@@ -193,6 +233,24 @@ export class CheckwxWeatherService {
   /** flight_category for the pill markers (null = unknown/no data). */
   categoryOf(icao) {
     return this.byIcao[String(icao || "").trim().toUpperCase()]?.category ?? null;
+  }
+
+  /**
+   * One airport looked up by a person (the phone's Airport info, 2026-12-13): any ICAO, on the schedule or not. What
+   * is stored and younger than the cache time is served; otherwise CheckWX is asked once (METAR and TAF) and the
+   * answer is kept. No broadcast: nobody's pills change because someone looked an airport up. `fresh` asks again now.
+   */
+  async lookup(icao, { fresh = false } = {}) {
+    const code = String(icao || "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{4}$/.test(code)) return null;
+    const have = this.byIcao[code];
+    const age = have?.fetchedAt ? Date.now() - Date.parse(have.fetchedAt) : Infinity;
+    // an entry stored before the TAF was read (no tafText key at all) is asked again once
+    if (!fresh && have && age < ttlMs() && "tafText" in have) return this.summaryOf(code);
+    if (!checkwxConfigured()) return this.summaryOf(code) ?? { category: null, error: REASONS.weatherUnavailable() };
+    this.byIcao[code] = await entryFor(code, { fresh });
+    await this.store.write({ byIcao: this.byIcao, dailyFiredFor: this.dailyFiredFor, updatedAt: new Date().toISOString() }).catch(() => {});
+    return this.summaryOf(code);
   }
 
   /** Full decoded summary for the overlay (may be null). */

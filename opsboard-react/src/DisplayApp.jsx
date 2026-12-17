@@ -23,6 +23,7 @@ import { WALL_FONT, applyWallFont } from './theme/wallFont';
 import { WallDisplayProvider } from './theme/WallDisplayContext';
 import { windowCheckLine } from './services/windowCheck';
 import { errorText } from './services/errorText';
+import { WALL_SIGN } from './theme/wallSign';
 // Item 1 diagnostic: append ?debug=viewport to the wall URL to see the
 // screen's real rendering environment without devtools. The same values are
 // reported to /api/display/env either way (visible on console Settings).
@@ -52,7 +53,37 @@ function ViewportDebug() {
   );
 }
 
-// (The NotamSign component that drew the daily NOTAM-check sign on the wall lived here until 2026-11-10; part 1F.)
+// Daily NOTAM-check wall sign (view-only: the display just renders the state
+// the backend pushes; acknowledgments happen in the Console). Removed 2026-11-10 (bug report 8, part 1F), back
+// 2026-12-13 at ops' request (Bug Report 9), as it was.
+function NotamSign({ sign, scale = 1 }) {
+  const v = WALL_SIGN[sign];
+  if (!v) return null;
+  return (
+    <>
+      <style>{'@keyframes cwsignpulse{0%,100%{opacity:1}50%{opacity:.55}}'}</style>
+      <div
+        data-wall-notam-sign={sign}
+        style={{
+          fontFamily: WALL_FONT,
+          fontSize: Math.round(14 * scale),
+          fontWeight: 700,
+          letterSpacing: '1px',
+          color: v.text,
+          background: v.bg,
+          border: `1px solid ${v.border}`,
+          borderRadius: 8,
+          padding: '8px 14px',
+          whiteSpace: 'nowrap',
+          animation: v.pulse ? 'cwsignpulse 1.6s ease-in-out infinite' : 'none',
+          boxShadow: `0 0 ${v.pulse ? 18 : 12}px ${v.glow}`,
+        }}
+      >
+        {v.label}
+      </div>
+    </>
+  );
+}
 const POLL_MS = 60_000;
 
 // Captured at module evaluation — the router normalizes the URL (dropping
@@ -85,6 +116,7 @@ function DisplayParts() {
   // Full NOTAM-check payload (per-airport checked state) — the phone's
   // Attention tab reads it; the desktop wall keeps using only the sign.
   const [notamState, setNotamState] = useState(null);
+  const notamSign = notamState?.sign || 'NONE';   // the wall's top-right sign follows the same payload
   // Last successful timeline load — feeds the mobile staleness judgement.
   const [dataUpdatedAt, setDataUpdatedAt] = useState(0);
   const [scale, setScale] = useState(1.3); // display scale (ops-room legibility)
@@ -275,13 +307,12 @@ function DisplayParts() {
     <div style={s.shell}>
       {/* Clocks bar + wall sign scale with the SIDEBAR scale; the overlay
           with its own scale — the board scale moves neither (Item 2). */}
-      {/* The NOTAM CHECKED / CHECK NOTAM sign in the top right corner was removed on 2026-11-10 (bug report 8, part 1F):
-          display only — the NOTAM check page, its daily check, the mail and "Mark checked" all stay. The clocks bar
-          closes up over the space (Header draws no right slot). */}
+{/* The NOTAM CHECKED / CHECK NOTAM sign in the top right corner: back 2026-12-13 (see NotamSign). */}
       <WallPart where="display/header">
       <Header
         clocks={clocks}
         scale={headerScale}
+        rightSlot={<NotamSign sign={notamSign} scale={sidebarScale} />}
       />
       </WallPart>
       {/* the overlay's own state and stream; the flight panel inside it has its own boundary (display/flight) */}

@@ -41,7 +41,7 @@ export function CancellationPanel({ detail, answer }: { detail: RequestDetail; a
             return (
               <div role="row" key={l.index} style={{ display: "grid", gridTemplateColumns: "64px 120px 150px 1fr", gap: 12, padding: "8px 14px", borderTop: i ? `1px solid ${cw.divider}` : "none", alignItems: "center", background: bad ? TONE.red.bg : l.departed && state !== "cancelled" ? TONE.amber.bg : "transparent" }}>
                 <span role="cell" style={mono({ fontSize: 12, fontWeight: 700 })}>LEG {l.index + 1}</span>
-                <span role="cell" style={mono({ fontSize: 12.5 })}>{l.flightNid}</span>
+                <span role="cell" style={mono({ fontSize: 12.5 })} data-leon-trip="">{l.tripNumber ?? "—"}</span>
                 <span role="cell" style={mono({ fontSize: 12, color: cw.textMuted })}>{l.std ? dayTimeZ(l.std, { alwaysDate: true }) : "—"}</span>
                 <span role={bad ? "alert" : "cell"} style={{ fontSize: 13, color: bad ? cw.dangerText : state === "cancelled" ? cw.successText : cw.textBody, fontWeight: bad ? 600 : 400 }}>{text}</span>
               </div>

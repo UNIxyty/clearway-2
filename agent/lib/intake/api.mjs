@@ -18,6 +18,9 @@ import { prepareSend, confirmSend, sendStatus, legStates, resolveUnknown, TOOL, 
 import { blockersFor, validateValue, recomputeTimes, applyTzChoice, tzOptions, CORE_FIELDS, fmtDate } from "./review.mjs";
 import { aircraftByRegistration, airport, checklistDefinitions } from "./leon-lookup.mjs";
 import { leonConfigured, leonReachable } from "./leon-client.mjs";
+import { tripNumbersOf, tripNumberOf, tripWord } from "./trip-number.mjs";
+import { sourcesCheck, sourceSwitch, aircraftChecks, aircraftBlockers, FLIGHT_TYPES, flightTypeOf } from "./v2/page.mjs";
+import { mtowKg } from "./v2/aircraft-check.mjs";
 import { maskForReader, MASK, personalTokens, scrubString } from "./personal.mjs";
 import { sanitizeEmailHtml } from "./sanitize.mjs";
 import { retentionDays, deleteAtFor } from "./retention.mjs";
@@ -25,6 +28,8 @@ import { notifyTo } from "./notify.mjs";
 import { intakeSettings, setIntakeSettings } from "./settings.mjs";
 import { intakeSilence, SILENCE_WORKING_HOURS } from "./silence.mjs";
 import { agentFrom } from "../email/send.mjs";
+import * as v2 from "./v2/leon/service.mjs";
+import { serviceCatalogue } from "./v2/leon/catalogue.mjs";
 import { sendEmail as deliver } from "../../../digital-wall/lib/mailer.mjs";
 
 const err = (status, message) => Object.assign(new Error(message), { status });
@@ -142,7 +147,11 @@ async function requestDetail(id) {
   const cancelWrites = (await rest(`intake_leon_writes?select=leg_index,state,leon_flight_nid,leon_error,http_status,answered_ms,created_at,updated_at,sent_by_email&request_id=eq.${id}&action=eq.cancel&order=created_at.asc`).catch(() => null)) ?? [];
   const peopleWrites = (await rest(`intake_leon_people_writes?select=leg_index,kind,state,people_count,leon_flight_nid,leon_error,http_status,created_at,updated_at,sent_by_email,detail&request_id=eq.${id}&order=created_at.asc`).catch(() => null)) ?? [];
   const review = r.review ? structuredClone(r.review) : null;
-  if (review) for (const l of review.legs) { const w = ws[l.index]; l.leon = w ? { state: w.state, flightNid: w.leon_flight_nid, error: w.leon_error, at: w.updated_at } : { state: "not_sent" }; l.inLeon = w?.state === "in_leon"; if (l.fields.some((f) => f.state === "tz_unknown") || l.tzChoice) l.tz = tzOptions(l); }
+  // Leon's trip number for every flight this request has in Leon: what the page names a flight by (never the internal id)
+  const trips = await tripNumbersOf([...allWrites, ...cancelWrites, ...peopleWrites].map((w) => w.leon_flight_nid).concat((review?.cancellation?.legs ?? []).map((l) => l.flightNid)));
+  const tripOf = (nid) => (nid == null ? null : trips.get(String(nid)) ?? null);
+  if (review?.cancellation) { for (const l of review.cancellation.legs ?? []) l.tripNumber = l.tripNumber ?? tripOf(l.flightNid); for (const l of review.cancellation.outcome?.legs ?? []) l.tripNumber = l.tripNumber ?? tripOf(l.flightNid); }
+  if (review) for (const l of review.legs) { const w = ws[l.index]; l.leon = w ? { state: w.state, flightNid: w.leon_flight_nid, tripNumber: tripOf(w.leon_flight_nid), error: w.leon_error, at: w.updated_at } : { state: "not_sent" }; l.inLeon = w?.state === "in_leon"; if (l.fields.some((f) => f.state === "tz_unknown") || l.tzChoice) l.tz = tzOptions(l); }
   const { blockers, warnings } = review ? blockersFor(review, r, { lookups: { aircraftNidByRegistration: new Map(review.legs.flatMap((l) => l.fields.filter((f) => f.key === "registration" && f.aircraft?.nid).map((f) => [String(f.value).toUpperCase().replace(/[^A-Z0-9]/g, ""), f.aircraft.nid]))) } }) : { blockers: [], warnings: [] };
   const extractions = (await rest(`intake_extractions?select=id,version,model_id,created_at,created_by,input_tokens,output_tokens&request_id=eq.${id}&order=version.desc`)) ?? [];
   const sent = (await rest(`intake_messages?select=id,sent_kind,subject,received_at,to_addrs,delivery_status&request_id=eq.${id}&direction=eq.outbound&order=received_at.asc`)) ?? [];
@@ -155,15 +164,45 @@ async function requestDetail(id) {
     review, blockers, warnings,
     attachments: await (async () => { const t = paxTokens(await peopleOf(r.current_extraction_id)); return (r.attachment_roles ?? []).map((a) => ({ ...a, name: maskFileName(a.name, t), url: a.id ? `/agent/api/intake/attachments/${a.id}` : null })); })(),
     requestSource: review?.requestSource ?? null,
-    sent: { writes: allWrites.map((w) => ({ leg: w.leg_index, state: w.state, flightNid: w.leon_flight_nid, tripNid: w.leon_trip_nid, error: w.leon_error, httpStatus: w.http_status, ms: w.answered_ms, at: w.created_at, updatedAt: w.updated_at, by: w.sent_by_email, resolvedBy: w.resolved_by, checklist: w.checklist, payload: w.payload })), firstAt: firstSend?.created_at ?? null, lastMs: lastAnswer?.answered_ms ?? null,
-      cancels: cancelWrites.map((w) => ({ leg: w.leg_index, state: w.state, flightNid: w.leon_flight_nid, error: w.leon_error, httpStatus: w.http_status, ms: w.answered_ms, at: w.created_at, updatedAt: w.updated_at, by: w.sent_by_email })),
-      people: peopleWrites.filter((w) => w.kind !== "contact").map((w) => ({ leg: w.leg_index, kind: w.kind, state: w.state, people: w.people_count, flightNid: w.leon_flight_nid, error: w.leon_error, httpStatus: w.http_status, at: w.created_at, updatedAt: w.updated_at, by: w.sent_by_email, detail: w.detail ?? null })) },
+    sent: { writes: allWrites.map((w) => ({ leg: w.leg_index, state: w.state, flightNid: w.leon_flight_nid, tripNid: w.leon_trip_nid, tripNumber: tripOf(w.leon_flight_nid), error: w.leon_error, httpStatus: w.http_status, ms: w.answered_ms, at: w.created_at, updatedAt: w.updated_at, by: w.sent_by_email, resolvedBy: w.resolved_by, checklist: w.checklist, payload: w.payload })), firstAt: firstSend?.created_at ?? null, lastMs: lastAnswer?.answered_ms ?? null,
+      cancels: cancelWrites.map((w) => ({ leg: w.leg_index, state: w.state, flightNid: w.leon_flight_nid, tripNumber: tripOf(w.leon_flight_nid), error: w.leon_error, httpStatus: w.http_status, ms: w.answered_ms, at: w.created_at, updatedAt: w.updated_at, by: w.sent_by_email })),
+      people: peopleWrites.filter((w) => w.kind !== "contact").map((w) => ({ leg: w.leg_index, kind: w.kind, state: w.state, people: w.people_count, flightNid: w.leon_flight_nid, tripNumber: tripOf(w.leon_flight_nid), error: w.leon_error, httpStatus: w.http_status, at: w.created_at, updatedAt: w.updated_at, by: w.sent_by_email, detail: w.detail ?? null })) },
     checklistPlan: plans,
+    // Flight Intake v2 (2026-12-13), the page's own part: attachments against the email, the aircraft checks, the
+    // flight types, who opened the original email. The Leon side has its own routes (docs/intake-v2-api.md).
+    v2: review ? await (async () => {
+      const facts = r.current_extraction_id ? ((await rest(`intake_extractions?select=atts:fields->attachments&id=eq.${r.current_extraction_id}`).catch(() => null))?.[0]?.atts ?? []) : [];
+      const factsByName = Object.fromEntries((Array.isArray(facts) ? facts : []).map((a) => [a.name, a.facts ?? []]));
+      const t = paxTokens(await peopleOf(r.current_extraction_id));
+      const src = sourcesCheck(review, r.attachment_roles ?? [], factsByName);
+      const flightTypes = Object.fromEntries(review.legs.map((l) => { const x = (l.extra ?? []).find((e) => e.key === "flightType"); return [l.index, { value: flightTypeOf(x?.value), said: x?.said ?? null, raw: x?.value ?? null, edited: x?.edited ?? null }]; }));
+      return { sources: { ...src, main: { ...src.main, name: maskFileName(src.main.name, t) }, switched: src.switched ? { ...src.switched, name: maskFileName(src.switched.name, t) } : null, files: src.files.map((f) => ({ ...f, name: maskFileName(f.name, t) })) },
+        aircraft: aircraftChecks(review), flightTypes, flightTypeOptions: FLIGHT_TYPES,
+        emailRead: Object.values(review.emailRead ?? {}).map((x) => ({ by: x.by, at: x.at, how: x.how ?? "opened" })) };
+    })() : null,
     extractions: extractions.map((e) => ({ id: e.id, version: e.version, model: e.model_id, at: e.created_at, by: e.created_by, tokens: (e.input_tokens ?? 0) + (e.output_tokens ?? 0) })),
     emails: sent.map((s) => ({ id: s.id, kind: s.sent_kind, subject: s.subject, at: s.received_at, to: s.to_addrs, delivery: s.delivery_status })),
     people: await peopleCounts(r.current_extraction_id),
     retention: { days: await retentionDays() },
   };
+}
+
+/** One field edit, as a person makes it: validated, marked (who, when, what it was), Leon's own airport / aircraft read
+ *  again, the times recomputed. False when nothing changes. `how` is added to the note (a switch of the main source). */
+async function applyFieldEdit(leg, field, raw, me, edits, how = null) {
+  const kind = CORE_FIELDS.find((c) => c.key === field.key)?.kind ?? field.kind;
+  const before = field.value; const v = validateValue(kind, raw);
+  if (v.value === before && (field.state !== "tz_unknown")) return false;
+  edits.push({ path: `legs.${leg.index}.${field.key}`, previous: { value: before, state: field.state }, value: { value: v.value, ...(how ? { how } : {}) } });
+  field.edited = { was: before === "" ? (field.state === "not_given" ? "not given" : field.state === "unknown" ? "Unknown" : "empty") : before, by: me.name, at: me.at, first: field.edited?.first ?? before };
+  field.value = v.value; field.note = v.note ?? `was ${field.edited.was} · ${how ? `${how}, chosen by` : "edited by"} ${me.name}`;
+  field.state = v.state === "not_given" ? "not_given" : v.state === "invalid" ? "invalid" : v.state === "unknown" ? "unknown" : v.state === "zero" ? "zero" : "edited";
+  if (field.state === "not_given") field.note = "Cleared by a person"; if (field.state === "unknown") field.note = `Set to Unknown by ${me.name}. Not the same as 0.`;
+  delete field.conflict;
+  if (field.kind === "airport" && field.state === "edited") { const a = await airport(field.value).catch(() => undefined); if (a === null) { field.state = "invalid"; field.note = "Not an airport code Leon knows."; } else if (a) field.airport = { icao: a.icao, iata: a.iata, city: a.city, tz: a.tz }; }
+  if (field.key === "registration" && field.state === "edited") { const a = await aircraftByRegistration(field.value).catch(() => undefined); if (a === null) { field.state = "invalid"; field.note = "Not an aircraft of this operator in Leon."; delete field.aircraft; } else if (a) field.aircraft = { nid: a.nid, type: a.type, ...(a.mtowKg != null ? { mtowKg: a.mtowKg } : {}) }; }
+  if (["date", "std", "sta"].includes(field.key)) recomputeTimes(leg);
+  return true;
 }
 
 // ── Review edits ───────────────────────────────────────────────────────────────────────────────────────
@@ -177,25 +216,89 @@ async function editRequest(id, user, body) {
   const review = r.review ?? { legs: [] }; const me = who(user);
   const leg = body.leg != null ? review.legs.find((l) => l.index === Number(body.leg)) : null;
   if (body.leg != null && !leg) throw err(404, "No such leg.");
-  if (leg && ws[leg.index]?.state === "in_leon" && op !== "service_view") throw err(409, `This leg is in Leon as flight ${ws[leg.index].leon_flight_nid}. Values are read-only here; change them in Leon.`);
+  if (leg && ws[leg.index]?.state === "in_leon" && op !== "service_view") throw err(409, `This leg is in Leon (${tripWord(await tripNumberOf(ws[leg.index].leon_flight_nid))}). Values are read-only here; change them in Leon.`);
   const edits = []; let auditDetail = { op, leg: body.leg ?? null };
   const field = leg ? leg.fields.find((f) => f.key === body.key) : null;
   switch (op) {
     case "field": {
       if (!field) throw err(404, "No such field.");
-      const kind = CORE_FIELDS.find((c) => c.key === field.key)?.kind ?? field.kind;
-      const before = field.value; const v = validateValue(kind, body.value);
-      if (v.value === before && (field.state !== "tz_unknown")) return null;
-      edits.push({ path: `legs.${leg.index}.${field.key}`, previous: { value: before, state: field.state }, value: { value: v.value } });
-      field.edited = { was: before === "" ? (field.state === "not_given" ? "not given" : field.state === "unknown" ? "Unknown" : "empty") : before, by: me.name, at: me.at, first: field.edited?.first ?? before };
-      field.value = v.value; field.note = v.note ?? `was ${field.edited.was} · edited by ${me.name}`;
-      field.state = v.state === "not_given" ? "not_given" : v.state === "invalid" ? "invalid" : v.state === "unknown" ? "unknown" : v.state === "zero" ? "zero" : "edited";
-      if (field.state === "not_given") field.note = "Cleared by a person"; if (field.state === "unknown") field.note = `Set to Unknown by ${me.name}. Not the same as 0.`;
-      delete field.conflict;
-      if (field.kind === "airport" && field.state === "edited") { const a = await airport(field.value).catch(() => undefined); if (a === null) { field.state = "invalid"; field.note = "Not an airport code Leon knows."; } else if (a) field.airport = { icao: a.icao, iata: a.iata, city: a.city, tz: a.tz }; }
-      if (field.key === "registration" && field.state === "edited") { const a = await aircraftByRegistration(field.value).catch(() => undefined); if (a === null) { field.state = "invalid"; field.note = "Not an aircraft of this operator in Leon."; delete field.aircraft; } else if (a) field.aircraft = { nid: a.nid, type: a.type }; }
-      if (["date", "std", "sta"].includes(field.key)) recomputeTimes(leg);
+      const before = field.value;
+      if (!(await applyFieldEdit(leg, field, body.value, me, edits))) return null;
+      if (field.key === "registration" || field.key === "aircraftType") delete leg.aircraftConfirm;   // the aircraft check starts again
       auditDetail = { ...auditDetail, field: field.key, from: before, to: field.value };
+      break;
+    }
+    // ── Flight Intake v2 (2026-12-13) ──
+    case "use_source": {
+      // 2.2 "Use this file instead": the attachment becomes the main source and the values it states replace the
+      // review's, as a person's edits (each one marked and kept in the edit log). No model runs: these are the facts
+      // the extraction already read from that file. `attachmentId: null` goes back to the email.
+      if (review.legs.some((l) => l.inLeon)) throw err(409, "A leg is already in Leon, so the main source cannot be changed.");
+      if (body.attachmentId == null) {
+        const sw = review.v2src; if (!sw) return null;
+        const back = [];
+        for (const [legIndex, values] of Object.entries(sw.fieldValues ?? {})) {
+          const l = review.legs.find((x) => x.index === Number(legIndex)); if (!l) continue;
+          for (const [key, value] of Object.entries(values)) { const f = l.fields.find((x) => x.key === key); if (!f) continue; const was = f.value; if (await applyFieldEdit(l, f, value, me, edits, "back to the email")) { back.push({ leg: l.index + 1, key, label: f.label, from: was || null, to: f.value || null }); delete l.aircraftConfirm; } }
+        }
+        delete review.v2src; auditDetail = { ...auditDetail, source: "email", changed: back.length };
+        break;
+      }
+      const att = (r.attachment_roles ?? []).find((a) => a.id === body.attachmentId); if (!att) throw err(404, "No such attachment.");
+      const all = r.current_extraction_id ? ((await rest(`intake_extractions?select=atts:fields->attachments&id=eq.${r.current_extraction_id}`))?.[0]?.atts ?? []) : [];
+      const facts = (Array.isArray(all) ? all : []).find((a) => a.name === att.name)?.facts ?? [];
+      if (!facts.length) throw err(409, "That file states no flight values, so it cannot be the main source.");
+      if (review.v2src) throw err(409, "Another file is the main source. Go back to the email first.");
+      const plan = sourceSwitch(review, facts);
+      const fieldValues = {}; const changed = [];
+      for (const e of plan.edits) { const l = review.legs.find((x) => x.index === e.legIndex); const f = l?.fields.find((x) => x.key === e.key); if (!f) continue; const was = f.value;
+        if (await applyFieldEdit(l, f, e.value, me, edits, "from the file")) { (fieldValues[e.legIndex] ??= {})[e.key] = was; changed.push({ leg: l.index + 1, key: e.key, label: f.label, from: was || null, to: f.value || null }); delete l.aircraftConfirm; } }
+      review.v2src = { attachmentId: att.id, name: att.name, by: me.name, at: me.at, emailValues: plan.emailValues, fieldValues, changed };
+      auditDetail = { ...auditDetail, source: "attachment", attachmentId: att.id, changed: changed.length };
+      break;
+    }
+    case "aircraft_confirm": {
+      // 2.4: the request's aircraft type (or MTOW) differs from Leon's for the registration. A person says which is
+      // right; until then the send is refused (review.mjs blockersFor).
+      if (!leg) throw err(404, "No such leg.");
+      const what = body.field === "mtow" ? "mtow" : "type"; const choose = body.choose === "leon" ? "leon" : body.choose === "request" ? "request" : null;
+      if (!choose) throw err(400, "Choose the request's value or Leon's.");
+      const check = aircraftChecks(review)[leg.index]?.checks.find((c) => c.field === what);
+      if (!check) throw err(409, "Nothing differs from Leon here.");
+      leg.aircraftConfirm = { ...(leg.aircraftConfirm ?? {}), [what]: { choose, by: me.name, at: me.at, request: check.request, leon: check.leon } };
+      edits.push({ path: `legs.${leg.index}.aircraft.${what}`, previous: { request: check.request, leon: check.leon }, value: { choose } });
+      auditDetail = { ...auditDetail, field: what, choose };
+      break;
+    }
+    case "flight_type": {
+      // 2.4: the flight type is a person's to set. Leon has no field for it; it decides the empty-leg flag.
+      if (!leg) throw err(404, "No such leg.");
+      const value = FLIGHT_TYPES.find((x) => x === body.value); if (!value) throw err(400, "Not a flight type.");
+      leg.extra = leg.extra ?? [];
+      let x = leg.extra.find((e) => e.key === "flightType");
+      if (!x) { x = { key: "flightType", label: "Flight type", value: "", said: null, source: "Added by you", state: "extra", note: null }; leg.extra.unshift(x); }
+      const was = x.value; if (was === value) return null;
+      x.edited = { was: was || "not given", by: me.name, at: me.at, first: x.edited?.first ?? was }; x.value = value;
+      x.note = null;
+      edits.push({ path: `legs.${leg.index}.flightType`, previous: { value: was }, value: { value } });
+      auditDetail = { ...auditDetail, field: "flightType", from: was, to: value };
+      break;
+    }
+    case "mtow": {
+      // 2.4: the request's maximum take-off weight, typed or corrected by a person; empty = the request gives none
+      if (!leg) throw err(404, "No such leg.");
+      const value = String(body.value ?? "").trim().slice(0, 30); const kg = mtowKg(value);
+      if (value && (!kg || kg < 300 || kg > 700000)) throw err(400, "Not a weight. Write it with its unit, for example 17962 kg or 39600 lb.");
+      leg.extra = leg.extra ?? []; let x = leg.extra.find((e) => e.key === "mtow"); const was = x?.value ?? "";
+      if (was === value) return null;
+      if (!value) leg.extra = leg.extra.filter((e) => e.key !== "mtow");
+      else { if (!x) { x = { key: "mtow", label: "MTOW", said: null, source: "Added by you", state: "extra", note: null }; leg.extra.push(x); } x.value = value; x.edited = { was: was || "not given", by: me.name, at: me.at, first: x.edited?.first ?? was }; }
+      delete leg.aircraftConfirm; edits.push({ path: `legs.${leg.index}.mtow`, previous: { value: was }, value: { value } }); auditDetail = { ...auditDetail, field: "mtow", from: was, to: value };
+      break;
+    }
+    case "email_checked": {
+      // 2.10: the person says they have checked the original email without opening it here. Kept with their name.
+      review.emailRead = { ...(review.emailRead ?? {}), [String(user.email).toLowerCase()]: { by: me.name, at: me.at, how: "said" } };
       break;
     }
     case "looks_right": {
@@ -495,9 +598,34 @@ export async function handleIntakeRoutes({ req, res, url, pathname, user, sendJs
       // the route table): masked exactly as the mailbox shows it to a reader, and logged. Not the mailbox — no other
       // message, no thread; the mailbox's own gate is untouched.
       const r = (await rest(`intake_requests?select=id,message_id&id=eq.${m[1]}`))?.[0]; if (!r) throw err(404, "No such request.");
-      const { out } = r.message_id ? await renderBody(r.message_id, { mode: "text", images: false }) : { out: { mode: "text", text: "", masks: 0, unavailable: "This request was entered by hand. There is no email behind it." } };
+      // ?mode=html (Flight Intake v2, the original-email window): the HTML body sanitised (no script, no form, links
+      // inert), inline images from the message itself, remote images only through our proxy; the image addresses are
+      // this request's own routes below, so a reviewer needs no mailbox access.
+      const html = url.searchParams.get("mode") === "html";
+      let { out } = r.message_id ? await renderBody(r.message_id, { mode: html ? "html" : "text", images: html }) : { out: { mode: "text", text: "", masks: 0, unavailable: "This request was entered by hand. There is no email behind it." } };
+      if (html && out.mode === "html") out = { ...out, html: String(out.html).split(`/agent/api/mailbox/messages/${r.message_id}/`).join(`/agent/api/intake/requests/${m[1]}/email/`) };
+      // Opening it is kept on the request, with the person's name (2.9): the page asks before a send when nobody has.
+      if (html) { const row = (await rest(`intake_requests?select=review&id=eq.${m[1]}`))?.[0]; if (row?.review) { const me = who(user); const review = { ...row.review, emailRead: { ...(row.review.emailRead ?? {}), [String(user.email).toLowerCase()]: { by: me.name, at: me.at, how: "opened" } } }; await rest(`intake_requests?id=eq.${m[1]}`, { method: "PATCH", body: JSON.stringify({ review }) }).catch(() => {}); } }
       await audit({ kind: "intake.email_read", userId: user.userId, userEmail: user.email, actorId: user.userId, actorEmail: user.email, success: true, confirmationStatus: "not_required", detail: { requestId: m[1], messageId: r.message_id, masks: out.masks ?? 0, purged: Boolean(out.purged) } }).catch(() => {});
       return send({ ok: true, body: out });
+    }
+    // The original email's images, for whoever may read that email: an inline image of the message, or a remote one
+    // fetched by us (never by the browser), and only an address that is in that message.
+    if ((m = /^\/api\/intake\/requests\/([0-9a-f-]{36})\/email\/(cid\/.+|image)$/.exec(P)) && req.method === "GET") {
+      const r = (await rest(`intake_requests?select=id,message_id&id=eq.${m[1]}`))?.[0]; if (!r?.message_id) throw err(404, "No such image.");
+      const msg = (await rest(`intake_messages?select=*&id=eq.${r.message_id}`))?.[0]; if (!msg || msg.purged_at) throw err(404, "No such image.");
+      const { parsed } = await loadParsed(msg);
+      if (m[2] !== "image") {
+        const cid = decodeURIComponent(m[2].slice(4)); const a = (parsed.attachments ?? []).find((x) => x.cid === cid && /^image\/(png|jpeg|gif|webp)$/.test(x.contentType));
+        if (!a) throw err(404, "No such image."); res.writeHead(200, { "content-type": a.contentType, "cache-control": "private, max-age=300", "x-content-type-options": "nosniff" }); res.end(a.content); return true;
+      }
+      const u = url.searchParams.get("u") ?? "";
+      if (!/^https?:\/\//i.test(u) || (!String(parsed.html ?? "").includes(u.replace(/&/g, "&amp;")) && !String(parsed.html ?? "").includes(u))) throw err(404, "Not an image in this message.");
+      let got;
+      try { got = await safeFetch(u, { timeoutMs: 8000, maxBytes: 5_000_000 }); }
+      catch (e) { await audit({ kind: "intake.email_image_refused", userId: user.userId, userEmail: user.email, success: false, confirmationStatus: "not_required", detail: { requestId: m[1], reason: e.reason ?? "network" } }).catch(() => {}); throw err(404, "This image could not be loaded."); }
+      if (got.status !== 200 || !/^image\/(png|jpeg|gif|webp)/.test(got.contentType)) throw err(404, "Not an image.");
+      res.writeHead(200, { "content-type": got.contentType, "cache-control": "private, max-age=300", "x-content-type-options": "nosniff" }); res.end(got.body); return true;
     }
     if ((m = /^\/api\/intake\/requests\/([0-9a-f-]{36})\/edit$/.exec(P)) && req.method === "POST") { await editRequest(m[1], user, await readJsonBody(req)); return send({ ok: true, ...(await requestDetail(m[1])) }); }
     if ((m = /^\/api\/intake\/requests\/([0-9a-f-]{36})\/people$/.exec(P)) && req.method === "GET") return send({ ok: true, ...(await peopleFor(m[1], false)), canReveal: await can(user.agentRole, "intake.people.reveal") });
@@ -550,6 +678,26 @@ export async function handleIntakeRoutes({ req, res, url, pathname, user, sendJs
       res.end(buf); return true;
     }
     // Intake settings (Agent settings page): admins and developers only, read and write.
+    // ---- Flight Intake v2: the Leon side (docs/intake-v2-api.md; v2/leon/service.mjs). Reads work always; every new
+    // write to Leon needs the flag INTAKE_V2_LEON_WRITES (off by default) and answers 409 { flag: false } without it.
+    if (P === "/api/intake/v2/state" && req.method === "GET") return send({ ok: true, ...v2.stateView() });
+    if (P === "/api/intake/v2/catalogue" && req.method === "GET") { const c = await serviceCatalogue({ refresh: url.searchParams.get("refresh") === "1" }); return send({ ok: true, operator: c.operator, readAt: c.readAt, stale: !!c.stale, services: c.services, permitTypes: ["landing", "overflight"] }); }
+    if (P === "/api/intake/v2/countries" && req.method === "GET") return send({ ok: true, ...(await v2.countriesView(url.searchParams.get("q"))) });
+    if ((m = /^\/api\/intake\/requests\/([0-9a-f-]{36})\/v2\/services$/.exec(P)) && req.method === "GET") return send({ ok: true, ...(await v2.servicesView(m[1])) });
+    if ((m = /^\/api\/intake\/requests\/([0-9a-f-]{36})\/v2\/services$/.exec(P)) && req.method === "PUT") return send({ ok: true, ...(await v2.putServices(m[1], await readJsonBody(req), user)) });
+    if ((m = /^\/api\/intake\/requests\/([0-9a-f-]{36})\/v2\/people$/.exec(P)) && req.method === "GET") return send({ ok: true, ...(await v2.peopleView(m[1])) });
+    if ((m = /^\/api\/intake\/requests\/([0-9a-f-]{36})\/v2\/people$/.exec(P)) && req.method === "PUT") return send({ ok: true, ...(await v2.putPeople(m[1], await readJsonBody(req), user)) });
+    if ((m = /^\/api\/intake\/requests\/([0-9a-f-]{36})\/v2\/leon-matches$/.exec(P)) && req.method === "GET") return send({ ok: true, ...(await v2.leonMatchesView(m[1])) });
+    if ((m = /^\/api\/intake\/requests\/([0-9a-f-]{36})\/v2\/result$/.exec(P)) && req.method === "GET") return send({ ok: true, ...(await v2.resultView(m[1])) });
+    if ((m = /^\/api\/intake\/requests\/([0-9a-f-]{36})\/v2\/update\/prepare$/.exec(P)) && req.method === "POST") {
+      // an aircraft type or MTOW that differs from Leon stops an update as it stops a create (2.4)
+      const open = aircraftBlockers((await rest(`intake_requests?select=review&id=eq.${m[1]}`))?.[0]?.review); if (open.length) return send({ ok: false, error: open.join(" "), blockers: open }, 409);
+      try { return send({ ok: true, ...(await v2.prepareUpdate(m[1], await readJsonBody(req), user)) }); } catch (e) { if (e.flag === false) return send({ ok: false, flag: false, error: e.message }, 409); throw e; }
+    }
+    if ((m = /^\/api\/intake\/v2\/update\/([0-9a-f-]{36})\/confirm$/.exec(P)) && req.method === "POST") {
+      try { return send({ ok: true, ...(await v2.confirmUpdate(m[1], user)) }); } catch (e) { if (e.flag === false) return send({ ok: false, flag: false, error: e.message }, 409); throw e; }
+    }
+    if ((m = /^\/api\/intake\/v2\/update\/([0-9a-f-]{36})$/.exec(P)) && req.method === "GET") { const st = v2.progressOf(m[1], user); if (!st) throw err(404, "No such confirmation."); return send({ ok: true, ...st }); }
     if (P === "/api/intake/settings" && (req.method === "GET" || req.method === "PUT")) {
       // Reading them: admins and developers, or anyone the grid lets change them (intake.settings, Admin → Permissions).
       if (!isPrivileged(user) && !(await can(user.agentRole, "intake.settings"))) throw err(403, "Intake settings are for admins.");

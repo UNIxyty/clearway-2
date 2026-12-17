@@ -12,8 +12,7 @@ import { chromium } from "playwright";
 import { settled, until } from "../lib/settle.mjs";
 import {
   APP, OUT, COMBOS, makeOk, phoneContext, openApp, tap, gone, count, firePoll, auditLayer, viewportMeta, metaIsFine,
-  feedControl, steady, denseFeed, editFlight, textOf, parts,
-} from "./phone-v3-lib.mjs";
+  feedControl, steady, denseFeed, editFlight, textOf, parts, servicesStandIn } from "./phone-v3-lib.mjs";
 
 const SB = process.env.NEXT_PUBLIC_SUPABASE_URL, ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, SVC = process.env.SUPABASE_SERVICE_ROLE_KEY;
 if (!/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(String(SB))) { console.error("Refused: the rig's local Supabase only."); process.exit(2); }
@@ -35,6 +34,8 @@ const closeSheet = async (page, name) => { await tap(page, `[data-sheet="${name}
 const backTo = async (page, from) => { await tap(page, `[data-page="${from}"] [data-back]`); return gone(page, `[data-page="${from}"]`); };
 const view = (page) => page.locator("[data-phone-app]").first().getAttribute("data-current-view").catch(() => null);
 const prefsOf = (page) => page.evaluate(() => fetch("/api/client/prefs", { cache: "no-store" }).then((r) => r.json()).then((d) => d.prefs || null).catch(() => null));
+// the Flights list opens on Day (v4); the rig's flights cross midnight, so this account's span is Week (put back at the end)
+const setSpan = (listSpan) => fetch(`${B}/digital-wall/api/phone/prefs`, { method: "PUT", headers: { "content-type": "application/json", cookie: `${cookie.name}=${cookie.value}` }, body: JSON.stringify({ prefs: { listSpan } }) }).then((r) => r.json()).catch(() => null);
 const pathOf = (page) => { const u = new URL(page.url()); return `${u.pathname}${u.search}${u.hash}`; };
 
 // ── the account: an approved client who may see two aircraft, with names of passengers
@@ -63,6 +64,7 @@ ok(Boolean(session?.access_token), "the invented client account signs in on the 
 if (!session?.access_token) { console.log("\n1 FAILED"); process.exit(1); }
 const cookie = { name: `sb-${new URL(SB).hostname.split(".")[0]}-auth-token`, value: `base64-${Buffer.from(JSON.stringify(session)).toString("base64")}`, url: B };
 
+{ const j = await setSpan("week"); ok(j?.prefs?.listSpan === "week", "a client's own phone setting is saved on their account", JSON.stringify(j)); }
 const browser = await chromium.launch();
 const asked = [];                                               // every request of every client session, for the last part
 /** A phone signed in as the client, the feed under the suite's hand, and the app open. */
@@ -135,7 +137,7 @@ await part("scope", async () => {
   const pills = await page.evaluate(() => [...document.querySelectorAll("[data-pill]")].map((p) => p.getAttribute("data-pill")));
   ok(pills.length === mine.length && mine.every((f) => pills.includes(f.flightNo)) && !(OUTSIDE && pills.includes(OUTSIDE.flightNo)), "the timeline shows the granted flights and no other", `${pills.join(" ")}${OUTSIDE ? ` · not ${OUTSIDE.flightNo}` : ""}`);
   const rail = await page.evaluate(() => [...document.querySelectorAll("[data-rail-btn]")].map((b) => b.getAttribute("data-rail-btn")));
-  ok(rail.join(",") === "timeline,flights,settings,account", "the rail of a client: Timeline, Flights, Settings, Account; no Wall menu", rail.join(","));
+  ok(rail.join(",") === "timeline,flights,settings", "the rail of a client: Timeline, Flights, Settings (Account is inside it); no Airport info, no Wall menu", rail.join(","));
   ok(await count(page, "[data-checks-grid]") + await count(page, "[data-menu-row]") + await count(page, "[data-more-item]") === 0, "no staff control is drawn on the first screen");
   await shot(page, "timeline-390-light");
   await tap(page, '[data-rail-btn="flights"]', "[data-flight-row]");
@@ -153,9 +155,9 @@ await part("scope", async () => {
   p = await visit(`${APP}?view=timeline`);
   ok(await view(p) === "timeline" && await count(p, "[data-pill]") >= 1, "?view=timeline opens the timeline, whatever the account's start page", `view ${await view(p)}`);
   await p.close();
-  p = await visit(`${APP}#account`, '[data-page="account"]');
-  ok(await count(p, '[data-page="account"][data-account="client"]') === 1, "#account opens the Account page for a client");
-  ok(await backTo(p, "account") && await count(p, "[data-page]") === 0 && await count(p, "[data-flight-row], [data-pill]") >= 1, "Back from it leads to the first screen");
+  p = await visit(`${APP}#account`, '[data-page="settings"][data-settings-at="account"]');
+  ok(await count(p, '[data-page="settings"] [data-account="client"]') === 1, "#account opens Settings at its Account part for a client");
+  ok(await backTo(p, "settings") && await count(p, "[data-page]") === 0 && await count(p, "[data-flight-row], [data-pill]") >= 1, "Back from it leads to the first screen");
   await p.close();
   for (const name of ["more", "notam", "limits", "important", "operators", "aircraft", "caa", "reports", "wall-settings", "service-status"]) {
     p = await visit(`${APP}#${name}`);
@@ -198,23 +200,20 @@ await part("flight", async () => {
   const there = []; for (const sel of STAFF_ONLY) if (await count(page, sel)) there.push(sel);
   ok(there.length === 0, "the flight has no checks grid, no Service status, no Limitations button, no Mark checked, no staff passenger viewer", there.join(" "));
   ok(!/checklist|mark checked|service status|ops agent|leon/i.test(await textOf(page, "[data-open-flight]")), "and none of their words, nor the scheduling system's name");
-  ok(await count(page, 'button[data-airport][data-side="dep"]') === 1 && await count(page, 'button[data-airport][data-side="arr"]') === 1 && await count(page, "[data-open-map]") === 1 && await count(page, "[data-open-pax]") === 1, "with the switches on: both airports open, the Map button and the Passengers button are there");
+  ok(await count(page, 'button[data-airport][data-side="dep"]') === 1 && await count(page, 'button[data-airport][data-side="arr"]') === 1 && await count(page, "a[data-fr24]") === 1 && await count(page, "[data-open-map]") === 0 && await count(page, "[data-open-pax]") === 1 && await count(page, "[data-open-services]") === 0, "with the switches on: both airports open, Flightradar24 and Passengers are there; no Services row without its switch");
   await shot(page, "flight-390-light");
 
   // an airport: weather and NOTAMs, to read only
   await tap(page, 'button[data-airport][data-side="dep"]', '[data-sheet="airport"] [role=dialog]');
   await page.waitForSelector("[data-airport-sheet] [data-weather], [data-airport-sheet] [data-weather-none], [data-airport-sheet] [data-notam]", { timeout: 10000 }).catch(() => {});
-  ok(await count(page, '[data-airport-tabs] [data-seg="wx"]') === 1 && await count(page, '[data-airport-tabs] [data-seg="notams"]') === 1, "one tap on an airport opens its sheet: Weather and NOTAMs");
-  await tap(page, '[data-airport-tabs] [data-seg="notams"]'); await page.waitForSelector("[data-airport-sheet] [data-notam], [data-notams-none], [data-notams-failed]", { timeout: 8000 }).catch(() => {});
+  ok(await count(page, "[data-airport-sheet] [data-metar]") === 1 && await count(page, "[data-airport-sheet] [data-taf]") === 1 && await count(page, "[data-airport-sheet] [data-notams]") === 1, "one tap on an airport opens its sheet: METAR, TAF and the NOTAMs in force");
+  ok(await count(page, "[data-aip-open], [data-aip-none]") === 0 && !/\bAIP\b/.test(await textOf(page, "[data-airport-sheet]")), "a client's Airport sheet has no AIP button and no word of one");
   ok(await count(page, "[data-airport-sheet] [data-notam]") >= 1 && await count(page, "[data-airport-sheet] [data-new]") === 0 && await count(page, "[data-airport-sheet] [data-ack], [data-airport-sheet] [data-mark-airport]") === 0, "the NOTAMs of the airport are listed, with nothing to mark or acknowledge", `${await count(page, "[data-airport-sheet] [data-notam]")} NOTAMs at ${AIR.adep?.icao}`);
   await shot(page, "sheet-airport-notams-390-light");
   await closeSheet(page, "airport");
 
-  // the map
-  await tap(page, "[data-open-map]", "[data-flight-map]");
-  ok(await count(page, "[data-flight-map]") === 1 && /no live position/i.test(await textOf(page, "[data-flight-map]")), "the Map button opens the map; it says there is no live position", (await textOf(page, "[data-flight-map]")).slice(0, 90));
-  await shot(page, "flight-map-390-light");
-  await tap(page, "[data-map-back]"); await gone(page, "[data-flight-map]");
+  // Flightradar24 instead of the map (v4)
+  ok(await page.locator("a[data-fr24]").getAttribute("href") === `https://www.flightradar24.com/${AIR.reg.replace(/-/g, "")}`, "Flightradar24 opens the aircraft by its registration", await page.locator("a[data-fr24]").getAttribute("href").catch(() => "none"));
 
   // passengers: what the wall answers for this client, names at most
   await tap(page, "[data-open-pax]", '[data-sheet="passengers"] [role=dialog]');
@@ -244,12 +243,12 @@ await part("switches", async () => {
     ok(await count(page, `[data-open-flight="${PLAIN.id}"]`) === 1, "with only the flight board granted, the flight still opens");
     ok(await count(page, "[data-open-pax]") === 0, "passengers switched off: no Passengers button");
     ok(await count(page, "button[data-airport]") === 0 && await count(page, "[data-wx-cat]") === 0, "weather and NOTAMs switched off: the airports are words, not buttons, with no weather mark", `${await count(page, "button[data-airport]")} buttons`);
-    ok(await count(page, "[data-open-map]") === 0, "the map switched off: no Map button");
+    ok(await count(page, "[data-open-map], [data-fr24]") === 0, "the flight radar switched off: no Flightradar24 link");
     const pax = await api(page, `/digital-wall/api/flight-passengers?flightNid=${PLAIN.flightNid}&oprId=${OPR}`);
     ok(pax.status !== 200 && !Array.isArray(pax.body?.passengers), "and the wall itself refuses the passengers of that flight", `status ${pax.status}`);
     await shot(page, "flight-bare-390-light");
     await closeFlight(page);
-    await tap(page, '[data-rail-btn="account"]', '[data-page="account"]');
+    await tap(page, '[data-rail-btn="settings"]', '[data-page="settings"] [data-account]');
     ok(await count(page, '[data-account-passengers="off"]') === 1, "the Account page says passengers are not shared", await textOf(page, "[data-account-passengers]"));
     await s.ctx.close();
   } finally { await setRow({ switches: ALL_ON, passenger_level: "names" }); }
@@ -332,8 +331,8 @@ await part("account", async () => {
   fc.change = near;
 
   // the Account page (no support address set)
-  await tap(page, '[data-rail-btn="account"]', '[data-page="account"]');
-  const acc = '[data-page="account"]';
+  await tap(page, '[data-rail-btn="settings"]', '[data-page="settings"] [data-account]');
+  const acc = '[data-page="settings"]';
   ok((await textOf(page, "[data-account-you]")).includes(EMAIL) && (await textOf(page, "[data-account-company]")).includes(COMPANY) && /Client · view only/.test(await textOf(page, "[data-account-access]")), "Account says who is signed in, the company, and ‘Client · view only’", `${await textOf(page, "[data-account-you]")} · ${await textOf(page, "[data-account-access]")}`);
   ok(await count(page, "[data-account-grant]") === 1 && (await textOf(page, "[data-account-grant]")).includes(GRANTED[0]) && (await textOf(page, "[data-account-grant]")).includes(GRANTED[1]), "it lists what the client can see: the operator and the granted aircraft", await textOf(page, "[data-account-grant]"));
   ok(await count(page, '[data-account-passengers="on"]') === 1 && await count(page, "[data-signout]") === 1 && await count(page, "[data-account-profile]") === 0, "passengers ‘on’, a Sign out button, and no staff profile link", await textOf(page, "[data-account-passengers]"));
@@ -350,7 +349,7 @@ await part("account", async () => {
   await setHelp(HELP);
   try {
     await sleep(1500);
-    const w = await start({ path: `${APP}#account`, wait: '[data-page="account"]' });
+    const w = await start({ path: `${APP}#account`, wait: '[data-page="settings"][data-settings-at="account"]' });
     await until(async () => { const me = await api(w.page, "/api/client/me"); return me.body?.supportEmail === HELP; }, { timeout: 30000, every: 2000 }).catch(() => {});
     await w.page.reload({ waitUntil: "load" }); await w.page.waitForSelector(`${acc} a[href^="mailto:"]`, { timeout: 15000 }).catch(() => {}); await settled(w.page);
     ok(await w.page.locator(`${acc} a[href^="mailto:"]`).getAttribute("href").catch(() => "") === `mailto:${HELP}`, "with a support address set, Account says where to write, as a link", await w.page.locator(`${acc} a[href^="mailto:"]`).getAttribute("href").catch(() => "none"));
@@ -363,16 +362,16 @@ await part("account", async () => {
 
 // ════════════════════════════════════════════════════════════════════════════ a broken part
 await part("boundary", async () => {
-  const s = await start({ path: `${APP}#account`, wait: '[data-page="account"]' });
+  const s = await start({ path: `${APP}#account`, wait: '[data-page="settings"][data-settings-at="account"]' });
   const { page } = s;
-  await page.evaluate(() => { window.__CW_THROW__ = "phone/page/account"; window.dispatchEvent(new Event("cw-throw-probe")); });
-  await page.waitForSelector('[data-page="account"] [data-part-failed]', { timeout: 8000 }).catch(() => {});
-  ok(await count(page, '[data-page="account"] [data-part-failed]') === 1 && /This part failed\./.test(await textOf(page, "[data-part-failed]")) && await page.locator('[data-page="account"] [data-back]').isVisible(), "a page whose body breaks says ‘This part failed.’ with Reload; its bar and Back stay", await textOf(page, "[data-part-failed]"));
+  await page.evaluate(() => { window.__CW_THROW__ = "phone/page/settings"; window.dispatchEvent(new Event("cw-throw-probe")); });
+  await page.waitForSelector('[data-page="settings"] [data-part-failed]', { timeout: 8000 }).catch(() => {});
+  ok(await count(page, '[data-page="settings"] [data-part-failed]') === 1 && /This part failed\./.test(await textOf(page, "[data-part-failed]")) && await page.locator('[data-page="settings"] [data-back]').isVisible(), "a page whose body breaks says ‘This part failed.’ with Reload; its bar and Back stay", await textOf(page, "[data-part-failed]"));
   await shot(page, "part-failed-page-390-light");
   await page.evaluate(() => { window.__CW_THROW__ = ""; });
-  await tap(page, '[data-page="account"] [data-part-reload]', "[data-account-you]");
+  await tap(page, '[data-page="settings"] [data-part-reload]', "[data-account-you]");
   ok(await count(page, "[data-account-you]") === 1 && await count(page, "[data-part-failed]") === 0, "Reload draws it again");
-  await backTo(page, "account");
+  await backTo(page, "settings");
   ok(await count(page, "[data-pill], [data-flight-row]") >= 1, "and the rest of the app worked all along");
   await s.ctx.close();
 });
@@ -430,17 +429,11 @@ await part("audit", async () => {
     await settled(page, { timeout: 8000 });
     await aud("flight", "[data-open-flight]");
     await tap(page, 'button[data-airport][data-side="dep"]', '[data-sheet="airport"] [role=dialog]');
-    await tap(page, '[data-airport-tabs] [data-seg="notams"]'); await page.waitForSelector('[data-sheet="airport"] [data-notam], [data-notams-none]', { timeout: 8000 }).catch(() => {});
-    await aud("sheet airport notams", '[data-sheet="airport"]');
-    await tap(page, '[data-airport-tabs] [data-seg="wx"]'); await page.waitForSelector("[data-airport-sheet] [data-weather], [data-airport-sheet] [data-weather-none]", { timeout: 8000 }).catch(() => {});
-    await aud("sheet airport weather", '[data-sheet="airport"]');
+    await aud("sheet airport", '[data-sheet="airport"]');
     await closeSheet(page, "airport");
     await sheetAud("passengers", "[data-open-pax]");
-    await tap(page, "[data-open-map]", "[data-flight-map]"); await settled(page, { timeout: 8000 });
-    await aud("flight map", "[data-flight-map]");
-    await tap(page, "[data-map-back]"); await gone(page, "[data-flight-map]");
     await closeFlight(page);
-    for (const name of ["settings", "account"]) {
+    for (const name of ["settings"]) {
       await tap(page, `[data-rail-btn="${name}"]`, `[data-page="${name}"]`);
       await aud(`page ${name}`, `[data-page="${name}"]`);
       if (name === "settings") { await tap(page, '[data-settings-row="clocks"]', '[data-page="clocks"]'); await aud("page clocks", '[data-page="clocks"]'); await backTo(page, "clocks"); }
@@ -494,10 +487,10 @@ await part("notes", async () => {
 await part("requests", async () => {
   const paths = [...new Set(asked.map((x) => { try { const v = new URL(x); return v.pathname; } catch { return x; } }))];
   const chunks = paths.filter((x) => /\/assets\/[^/]+\.(js|css)$/.test(x)).map((x) => x.split("/").pop());
-  const STAFF_CHUNK = /^(staff|staffFlight|ConsoleApp|ConsoleGate|OperatorsPage|AircraftPage|CaaPage|ReportsPage|SettingsPage|NotamCheckPage|LimitationsPage|ImportantPage|FlightsPage|WebhooksPage|DisplayApp|Board|passenger-viewer)-/;
+  const STAFF_CHUNK = /^(staff|staffFlight|airports|ConsoleApp|ConsoleGate|OperatorsPage|AircraftPage|CaaPage|ReportsPage|SettingsPage|NotamCheckPage|LimitationsPage|ImportantPage|FlightsPage|WebhooksPage|DisplayApp|Board|passenger-viewer)-/;
   const badChunks = chunks.filter((x) => STAFF_CHUNK.test(x));
   ok(chunks.some((x) => /^PhoneApp-/.test(x)) && badChunks.length === 0, "in all these client sessions the browser never asked for the staff, console or display code", badChunks.length ? badChunks.join(" ") : `${chunks.length} files of the app, e.g. ${chunks.filter((x) => /\.js$/.test(x)).slice(0, 6).join(" ")}`);
-  const STAFF_API = /\/api\/(flight-services|flight-checks|notam-check|limitations|important|caa|reports|operators|webhooks|agent|aip|intake|documents)(\/|$)|\/api\/passenger|\/console\//;
+  const STAFF_API = /\/api\/(flight-services|flight-checks|notam-check|limitations|important|caa|reports|operators|webhooks|agent|aip|aip-pdf|airport-lookup|airport-info|intake|documents)(\/|$)|\/api\/passenger|\/console\//;
   const badApis = paths.filter((x) => STAFF_API.test(x));
   const apis = paths.filter((x) => /\/api\//.test(x));
   ok(badApis.length === 0, "nor for a staff read: no service status, checks, NOTAM round, staff lists, reports, agent, AIP or documents", badApis.length ? badApis.join(" ") : `${apis.length} API paths`);
@@ -508,6 +501,54 @@ await part("requests", async () => {
   console.log(`      every file of the app asked: ${chunks.join(" ")}`);
 });
 
+// ════════════════════════════════════════════════════════════════════════════ Service status, with its switch on (2026-12)
+await part("services", async () => {
+  const before = asked.length;
+  await setRow({ switches: [...ALL_ON, "services"] });
+  try {
+    const s = await start({ before: (c1) => servicesStandIn(c1) }); const { page } = s;
+    await tap(page, `[data-pill="${PLAIN.flightNo}"]`, "button[data-service-bar]");
+    ok(/In process/.test(await textOf(page, "[data-service-bar]")), "with the Service status switch on the flight has the Services row", await textOf(page, "[data-service-bar]"));
+    await tap(page, "button[data-service-bar]", "[data-service-item]");
+    ok(/United Arab Emirates/.test(await textOf(page, '[data-sheet="services"]')) && await count(page, "[data-mark-checked], [data-checks-grid]") === 0, "one tap opens the list; nothing to mark", (await textOf(page, '[data-sheet="services"]')).slice(0, 120));
+    await auditLayer(ok, page, "sheet services 390 light", '[data-sheet="services"]', { theme: "light", shot: "phone-v3-client-sheet-services-390-light" });
+    await s.ctx.close();
+    // and the wall's own answer, not the stand-in: the filtered list only
+    const own = await fetch(`${B}/digital-wall/api/flight-services?flightNid=${PLAIN.flightNid}&oprId=${OPR}`, { headers: { cookie: `${cookie.name}=${cookie.value}` } }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+    ok(own.status === 200 && Boolean(own.body?.filtered) && !("items" in own.body), "the wall gives this client the filtered list and never Leon's own rows", `${own.status} ${Object.keys(own.body || {}).join(" ")}`);
+  } finally { await setRow({ switches: ALL_ON }); asked.length = before; }
+});
+
+// ════════════════════════════════════════════════════════════════════════════ the session, for real (2026-12)
+await part("session", async () => {
+  // Airport info is staff's: the wall answers a client 404 on both reads
+  for (const path of ["/digital-wall/api/airport-info?icao=EVRA", "/digital-wall/api/airport-lookup?q=EVRA"]) {
+    const a = await fetch(`${B}${path}`, { headers: { cookie: `${cookie.name}=${cookie.value}` } }); ok(a.status === 404, `${path.split("?")[0]} does not exist for a client`, `status ${a.status}`);
+  }
+  // an access token that has run out, with a refresh token that is still good: what a phone locked for an hour holds
+  const spent = async () => {
+    const j = await (await fetch(`${SB}/auth/v1/token?grant_type=password`, { method: "POST", headers: { apikey: ANON, "content-type": "application/json" }, body: JSON.stringify({ email: EMAIL, password: PASSWORD }) })).json();
+    const past = Math.floor(Date.now() / 1000) - 600;
+    const [h, p, sig] = j.access_token.split("."); const body = { ...JSON.parse(Buffer.from(p, "base64url").toString()), exp: past };
+    const dead = { ...j, access_token: [h, Buffer.from(JSON.stringify(body)).toString("base64url"), sig].join("."), expires_at: past, expires_in: 0 };
+    return `${cookie.name}=base64-${Buffer.from(JSON.stringify(dead)).toString("base64")}`;
+  };
+  let c = await spent();
+  const wall = await fetch(`${B}/digital-wall/api/user`, { headers: { cookie: c } });
+  ok(wall.status === 401, "the wall itself does not renew: a token that ran out is refused there", `status ${wall.status}`);
+  const keep = await fetch(`${B}/api/auth/keep`, { headers: { cookie: c } }); const kj = await keep.json().catch(() => null);
+  const cookiesOf = (res) => (res.headers.getSetCookie?.() || []).filter((x) => /auth-token/.test(x) && !/auth-token[^=]*=;/.test(x)).map((x) => x.split(";")[0]).join("; ");
+  ok(kj?.signedIn === true && cookiesOf(keep).length > 50, "/api/auth/keep renews it and sends the new cookies", JSON.stringify({ ...kj, cookies: cookiesOf(keep).length > 50 }));
+  ok((await fetch(`${B}/digital-wall/api/user`, { headers: { cookie: cookiesOf(keep) } })).status === 200, "…and with them the wall lets the person in again");
+  const none = await (await fetch(`${B}/api/auth/keep`)).json().catch(() => null);
+  ok(none?.ok === true && none.signedIn === false, "asked by nobody it says so, and nothing else", JSON.stringify(none));
+  c = await spent();
+  const login = await fetch(`${B}/login?next=${encodeURIComponent(APP)}`, { headers: { cookie: c }, redirect: "manual" });
+  ok([302, 307, 308].includes(login.status) && new URL(login.headers.get("location"), B).pathname === APP, "Sign in with a session that can be renewed comes straight back to the phone app", `${login.status} ${login.headers.get("location")}`);
+  ok(cookiesOf(login).length > 50 && (await fetch(`${B}/digital-wall/api/user`, { headers: { cookie: cookiesOf(login) } })).status === 200, "…and carries the renewed cookies (without them the phone showed the sign-in card again: ‘Sign in’ did nothing)");
+});
+
+await setSpan(null);
 await browser.close();
 // what this check set, put back: the support address as it was, the account's view preferences empty
 await clearPrefs();

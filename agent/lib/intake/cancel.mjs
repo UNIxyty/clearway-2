@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { rest, restAll } from "../knowledge/retrieval.mjs";
 import { audit } from "../store.mjs";
 import { leonGraphql } from "./leon-client.mjs";
+import { tripWord, tripWords, rememberTripNumber } from "./trip-number.mjs";
 import { setStage } from "./pipeline.mjs";
 import { composeProcess, composeCancelOutcome, sendIntakeEmail, notifyTo } from "./notify.mjs";
 import { issueTokens, loadRequest, patchRequest, patchMessage, stagesOf, hm, approvalHours, routeText } from "./notification.mjs";
@@ -38,7 +39,7 @@ async function createdLegs(requestId) {
 }
 /** Leon's own view of one flight: is it already cancelled, when does it depart. Read-only. */
 async function leonFlight(nid) {
-  const r = await leonGraphql(`query($n:FlightNid!){ flight(flightNid:$n){ flightNid isCnl startTimeUTC } }`, { n: Number(nid) }, timeout());
+  const r = await leonGraphql(`query($n:FlightNid!){ flight(flightNid:$n){ flightNid isCnl startTimeUTC trip{ tripNumber } } }`, { n: Number(nid) }, timeout());
   if (r.errors?.length || !r.data?.flight) throw new Error(String(r.errors?.[0]?.message ?? "Leon returned no flight").slice(0, 160));
   return r.data.flight;
 }
@@ -90,7 +91,7 @@ export async function handleCancellation({ message, n, found, base, search, prov
   let plan;
   try {
     plan = [];
-    for (const w of inLeon) { const f = await leonFlight(w.leon_flight_nid); plan.push({ index: w.leg_index, flightNid: String(w.leon_flight_nid), std: f.startTimeUTC ?? w.payload?.startTimeUTC ?? null, alreadyCancelled: !!f.isCnl, departed: Date.parse(f.startTimeUTC ?? w.payload?.startTimeUTC) <= Date.now() }); }
+    for (const w of inLeon) { const f = await leonFlight(w.leon_flight_nid); rememberTripNumber(w.leon_flight_nid, f.trip?.tripNumber); plan.push({ index: w.leg_index, flightNid: String(w.leon_flight_nid), tripNumber: f.trip?.tripNumber ?? null, std: f.startTimeUTC ?? w.payload?.startTimeUTC ?? null, alreadyCancelled: !!f.isCnl, departed: Date.parse(f.startTimeUTC ?? w.payload?.startTimeUTC) <= Date.now() }); }
   } catch (e) {
     return done("leon-unreadable", { status: "needs_you", reason: "Cancellation received · Leon could not be read · nothing cancelled", stageState: "hold",
       stage: `The provider cancelled this flight, but Leon could not be read to see the flights' state (${String(e.message).slice(0, 120)}). Nothing was cancelled.`,
@@ -99,7 +100,7 @@ export async function handleCancellation({ message, n, found, base, search, prov
   if (plan.every((l) => l.alreadyCancelled)) {
     review.cancellation = { ...(review.cancellation ?? {}), legs: plan };
     return done("already-cancelled", { status: "closed", closed: true, reason: "Cancelled by the provider · already cancelled in Leon", stageState: "done",
-      stage: `The provider cancelled this flight. ${plan.length === 1 ? "Its flight is" : `All ${plan.length} flights are`} already cancelled in Leon (${plan.map((l) => l.flightNid).join(", ")}): no call was made.`,
+      stage: `The provider cancelled this flight. ${plan.length === 1 ? "Its flight is" : `All ${plan.length} flights are`} already cancelled in Leon (${tripWords(plan.map((l) => l.tripNumber))}): no call was made.`,
       title: `A cancellation of flight notification ${ref}`, body: "Leon already has every leg cancelled; nothing was sent." });
   }
   // A real cancel: ask ops (the same E1 question and answer page, as "Cancel in Leon?").
@@ -137,7 +138,7 @@ export async function askCancel(requestId) {
 /** The answer page's view of a cancel token (never personal data). */
 export function peekCancel(r, p, summary) {
   const a = r.review?.cancellation?.approval;
-  const legs = (r.review.cancellation.legs ?? []).map((l) => ({ leg: l.index + 1, flightNid: l.flightNid, departed: l.departed, alreadyCancelled: l.alreadyCancelled }));
+  const legs = (r.review.cancellation.legs ?? []).map((l) => ({ leg: l.index + 1, flightNid: l.flightNid, tripNumber: l.tripNumber ?? null, departed: l.departed, alreadyCancelled: l.alreadyCancelled }));
   const s = { ...summary, question: "cancel", deadlineAt: a.deadlineAt, cancelLegs: legs };
   if (a.answer) return { state: "already", answer: p.answer, answered: { value: a.answer.value, by: a.answer.by, at: a.answer.at }, ...s };
   if (Date.parse(a.deadlineAt) <= Date.now()) return { state: "expired", answer: p.answer, ...s };
@@ -186,7 +187,7 @@ export async function runCancel(requestId, { by, how }) {
   const r = await loadRequest(requestId); const review = r.review; const c = review.cancellation;
   const outcome = []; let stopped = false;
   for (const l of c.legs) {
-    const base = { index: l.index, flightNid: l.flightNid };
+    const base = { index: l.index, flightNid: l.flightNid, tripNumber: l.tripNumber ?? null };
     if (l.departed) { outcome.push({ ...base, state: "departed" }); continue; }
     if (stopped) { outcome.push({ ...base, state: "not_sent", error: "Not sent: an earlier leg's result is unknown." }); continue; }
     const { row, fresh } = await insertCancelAttempt({ request_id: r.id, leg_index: l.index, action: "cancel", payload: { action: "cancel", flightNid: l.flightNid }, payload_sha256: sha(`cancel:${r.id}:${l.index}:${l.flightNid}`), marker: `CWY-INTAKE ${r.id}/${l.index}`, state: "sending", leon_flight_nid: l.flightNid, sent_by: null, sent_by_email: /@/.test(by) ? by : null });
@@ -224,7 +225,7 @@ async function finishCancel(requestId, outcome, { by }) {
   c.outcome = { at, by, legs: outcome };
   const done = outcome.filter((o) => o.state === "cancelled"), bad = outcome.filter((o) => o.state === "not_cancelled" || o.state === "unknown" || o.state === "not_sent"), dep = outcome.filter((o) => o.state === "departed");
   const ns = (xs) => xs.map((o) => o.index + 1);
-  const note = [done.length ? `${legWords(ns(done))} cancelled in Leon (${done.map((o) => o.flightNid).join(", ")}): Leon keeps ${done.length === 1 ? "it" : "them"} as cancelled, not removed.` : null,
+  const note = [done.length ? `${legWords(ns(done))} cancelled in Leon (${tripWords(done.map((o) => o.tripNumber))}): Leon keeps ${done.length === 1 ? "it" : "them"} as cancelled, not removed.` : null,
     bad.length ? `${legWords(ns(bad))} NOT cancelled: ${bad.map((o) => `leg ${o.index + 1} — ${o.error ?? o.state}`).join("; ")}.` : null,
     dep.length ? `${legWords(ns(dep))} had already departed: not cancelled by the agent; a person decides.` : null].filter(Boolean).join(" ");
   setStage(stages, CANCEL_STAGE, bad.length ? (done.length ? "part" : "fail") : dep.length ? "part" : "done", note, at);
@@ -254,7 +255,7 @@ export async function recoverCancelsOnStart() {
   const rows = await rest(`intake_leon_writes?action=eq.cancel&state=eq.sending`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ state: "unknown", leon_error: "The service stopped during the cancel; the result was never recorded. Check the flight in Leon.", updated_at: new Date().toISOString() }) }).catch(() => []);
   for (const w of rows ?? []) {
     const r = await loadRequest(w.request_id); if (!r) continue; const st = withStage(stagesOf(r));
-    setStage(st, CANCEL_STAGE, "fail", `The service stopped while cancelling leg ${w.leg_index + 1} (flight ${w.leon_flight_nid}): whether Leon cancelled it is unknown. Check Leon; nothing is retried.`);
+    setStage(st, CANCEL_STAGE, "fail", `The service stopped while cancelling leg ${w.leg_index + 1}: whether Leon cancelled it is unknown. Check Leon; nothing is retried.`);
     await patchRequest(r.id, { stages: st, status: "needs_you", status_reason: `Cancellation: leg ${w.leg_index + 1} unknown · check Leon` }).catch(() => {});
   }
   return (rows ?? []).length;

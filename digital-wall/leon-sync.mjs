@@ -207,6 +207,9 @@ function buildFlightSelection({ flightWatchFields, includeChecklist, checklistIt
 `;
 }
 
+/** How many flights absent from a window pull are read again one by one before any of them is evicted. */
+const WINDOW_EVICT_REREAD_MAX = 12;
+
 function addDays(baseDate, days) {
   const dt = new Date(baseDate.getTime());
   dt.setUTCDate(dt.getUTCDate() + days);
@@ -400,12 +403,18 @@ export function flightVisibleInWindow(flight, nowMs, settings = {}) {
   const aheadMs = (Number.isFinite(aheadHours) ? aheadHours : 17) * 3600_000;
   const behindMs = (Number.isFinite(behindHours) ? behindHours : 2) * 3600_000;
 
-  const dateOrNull = (value) => (value ? parseDate(value) : null);
-  const start = dateOrNull(flight?.atd ?? flight?.etd ?? flight?.startTimeUTC);
-  const end = dateOrNull(flight?.ata ?? flight?.eta ?? flight?.endTimeUTC);
+  // A flight must never vanish because a time MOVED (Bug Report 9, 2026-12-13). An estimate is not a fact: until
+  // Leon holds the real arrival (ATA) the window's end is the LATER of ETA and STA, and until it holds the real
+  // departure (ATD) the start is the EARLIER of ETD and STD. Before this, a not-departed flight whose ETD/ETA were
+  // moved earlier left the wall postLandingHours after the early ETA (while the pill still stood at its STD), and one
+  // whose ETD moved later than the horizon left it until the horizon caught up.
+  const ms = (value) => { const d = value ? parseDate(value) : null; return d ? d.getTime() : null; };
+  const pick = (fn, ...values) => { const known = values.filter((v) => v != null); return known.length ? fn(...known) : null; };
+  const start = ms(flight?.atd) ?? pick(Math.min, ms(flight?.etd), ms(flight?.startTimeUTC));
+  const end = ms(flight?.ata) ?? pick(Math.max, ms(flight?.eta), ms(flight?.endTimeUTC));
 
-  if (end && end.getTime() < nowMs - behindMs) return false;
-  if (start && start.getTime() > nowMs + aheadMs) return false;
+  if (end != null && end < nowMs - behindMs) return false;
+  if (start != null && start > nowMs + aheadMs) return false;
   return true;
 }
 
@@ -1540,6 +1549,78 @@ export class LeonTimelineService {
   }
 
   /**
+   * A flight's landing and overflight permits as Leon's own permit records hold them (2026-12-13): the country, the
+   * permit number and the status come from these fields, never from a checklist note. The record's field names are
+   * the tenant schema's, so they are introspected once per operator (Flight.landingPermits / overflightPermits → the
+   * record type → its scalar fields, and name/code/caption fields of its country and status objects); a tenant
+   * without the fields, or a failed read, gives no permits (logged), never an error for the sheet. Cached 60 s.
+   * → { landing: [record], overflight: [record] } for shared/service-status.mjs normalisePermits.
+   */
+  async getFlightPermits(flightNid, oprId = this.operatorId) {
+    const key = `${oprId}:${flightNid}`;
+    this.permitsCache = this.permitsCache || new Map();
+    const hit = this.permitsCache.get(key);
+    if (hit && Date.now() - hit.at < 60_000) return hit.value;
+    this.permitSelection = this.permitSelection || new Map();
+    let sel = this.permitSelection.get(oprId);
+    if (!sel || (sel.failed && Date.now() - sel.at > 10 * 60_000)) {
+      try {
+        const named = (t) => { let x = t; while (x && !x.name && x.ofType) x = x.ofType; return x || {}; };
+        const typeFields = async (name) => ((await this.graphqlRequest(`query { __type(name: ${JSON.stringify(name)}) { fields { name args { name } type { name kind ofType { name kind ofType { name kind ofType { name kind } } } } } } }`, undefined, oprId)).__type?.fields ?? []);
+        const flight = await typeFields("Flight");
+        const parts = {};
+        const WANT = { country: ["name", "code", "countryName", "countryCode"], status: ["checklistStatusId", "status", "caption"], checklistStatus: ["checklistStatusId", "status", "caption"], airport: ["code", "icao", "name"], fir: ["name", "code"] };
+        for (const field of ["landingPermits", "overflightPermits"]) {
+          const f = flight.find((x) => x.name === field);
+          if (!f) continue;
+          const rec = named(f.type).name; if (!rec) continue;
+          const fields = (await typeFields(rec)).filter((x) => !(x.args ?? []).length);
+          const pieces = [];
+          for (const x of fields) {
+            const t = named(x.type);
+            if (t.kind === "SCALAR" || t.kind === "ENUM") { if (!/file|document|note|comment|remark|price|cost|email|phone|contact/i.test(x.name)) pieces.push(x.name); continue; }
+            if (t.kind === "OBJECT" && WANT[x.name]) {
+              const sub = (await typeFields(t.name)).filter((y) => !(y.args ?? []).length && ["SCALAR", "ENUM"].includes(named(y.type).kind) && WANT[x.name].includes(y.name)).map((y) => y.name);
+              if (sub.length) pieces.push(`${x.name} { ${sub.join(" ")} }`);
+            }
+          }
+          if (pieces.length) parts[field] = pieces.join(" ");
+        }
+        sel = { at: Date.now(), parts, failed: false };
+      } catch (error) {
+        sel = { at: Date.now(), parts: {}, failed: true };
+        console.error(`[leon-sync] permit fields for ${oprId} could not be read: ${errorDetail(error)}`);
+      }
+      this.permitSelection.set(oprId, sel);
+    }
+    const value = { landing: [], overflight: [] };
+    const q = Object.entries(sel.parts).map(([field, pieces]) => `${field} { ${pieces} }`).join(" ");
+    if (q) {
+      try {
+        const f = await this.graphqlRequest(`query($n:FlightNid!){ flight(flightNid:$n){ ${q} } }`, { n: Number(flightNid) }, oprId);
+        value.landing = f?.flight?.landingPermits ?? []; value.overflight = f?.flight?.overflightPermits ?? [];
+      } catch (error) { console.error(`[leon-sync] permits of flight ${flightNid} could not be read: ${errorDetail(error)}`); }
+    }
+    this.permitsCache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
+  /**
+   * Every operator's whole fleet as Leon lists it (2026-12-13, Admin › Clients' aircraft picker: every aircraft, not
+   * only the ones with flights in the wall's window). It is the list each sync already reads and keeps
+   * (aircraftCacheByOperator); an operator not read yet in this process is read once. → [{ registration, oprId, type }]
+   */
+  async getFleet(oprIds = []) {
+    const out = [];
+    for (const oprId of oprIds) {
+      let list = this.aircraftCacheByOperator.get(oprId);
+      if (!list) { try { list = await this.fetchAircraftForOperator(oprId); } catch (error) { console.error(`[leon-sync] fleet of ${oprId} could not be read: ${errorDetail(error)}`); list = null; } }
+      for (const a of list ?? []) if (a.registration && a.registration !== "UNKNOWN") out.push({ registration: a.registration, oprId, type: a.acftTypeShortName ?? a.acftTypeIcao ?? null, code: a.acftTypeIcao ?? null });
+    }
+    return out;
+  }
+
+  /**
    * The passenger NAMES of one flight (2026-11-10): for the client surface, which may no longer reach the agent
    * service (every /agent/api/* address is off a client's list). Names only — no document, no date of birth, no
    * place of birth — read with the operator's own Leon token, the way the agent's passenger viewer reads them
@@ -1813,12 +1894,34 @@ export class LeonTimelineService {
       if (candidates.length > maxPlausible || (airborneSpared > 0 && candidates.length > 0 && candidates.length >= inWindow * 0.2)) {
         console.error(`[leon-sync] window pull ${oprId}: REFUSING eviction — pull would remove ${candidates.length}/${inWindow} in-window flight(s) (limit ${maxPlausible}, airborne missing: ${airborneSpared}). Response treated as partial; cache left intact.`);
       } else {
-        for (const { key, flight } of candidates) {
-          this.flightsByNid.delete(key);
-          this.aircraftByFlightNid.delete(key);
+        // Absence from the pull is a reason to ASK, not to delete (Bug Report 9, 2026-12-13: "one flight disappeared
+        // after its time moved earlier"). Each absent flight is read again by its own id: Leon still holds it and it is
+        // a valid flight (its time moved out of the pulled days, or the list left it out) → it is KEPT with Leon's new
+        // times; Leon no longer holds it, or it became cancelled/positioning/statusless → it goes; the read failed →
+        // it stays for the next cycle. At most WINDOW_EVICT_REREAD_MAX reads a pull; the rest wait a cycle, untouched.
+        let kept = 0;
+        for (const { key, flight } of candidates.slice(0, WINDOW_EVICT_REREAD_MAX)) {
+          let outcome;
+          try {
+            ({ outcome } = await this.resyncFlightByNid(oprId, flight.flightNid, { persist: false }));
+          } catch (error) {
+            console.warn(`[leon-sync] window pull ${oprId}: ${flight.flightNo} (nid ${flight.flightNid}) is absent from the pull and its own read failed (${error instanceof Error ? error.message : error}) — keeping it`);
+            continue;
+          }
+          if (outcome === "updated") {
+            kept += 1;
+            stats.updated += 1;
+            const now = this.flightsByNid.get(key);
+            console.log(`[leon-sync] window pull ${oprId}: kept ${flight.flightNo} (nid ${flight.flightNid}) — absent from the pull but Leon still holds it (${flight.startTimeUTC} -> ${now?.startTimeUTC ?? "?"})`);
+            continue;
+          }
           stats.deleted += 1;
-          console.log(`[leon-sync] window pull ${oprId}: evicted ${flight.flightNo} (nid ${flight.flightNid}, ${flight.startTimeUTC} -> ${flight.endTimeUTC}) — absent from a complete window pull (deleted/replaced/cancelled/moved)`);
+          console.log(`[leon-sync] window pull ${oprId}: evicted ${flight.flightNo} (nid ${flight.flightNid}, ${flight.startTimeUTC} -> ${flight.endTimeUTC}) — absent from a complete window pull and from its own read (${outcome})`);
         }
+        if (candidates.length > WINDOW_EVICT_REREAD_MAX) {
+          console.warn(`[leon-sync] window pull ${oprId}: ${candidates.length - WINDOW_EVICT_REREAD_MAX} more absent flight(s) wait for the next cycle (at most ${WINDOW_EVICT_REREAD_MAX} re-reads a pull)`);
+        }
+        if (kept > 0) console.log(`[leon-sync] window pull ${oprId}: ${kept} absent flight(s) kept after their own read`);
         if (stats.deleted > 0) {
           console.log(`[leon-sync] window pull ${oprId}: evicted ${stats.deleted}/${inWindow} in-window flight(s)`);
         }

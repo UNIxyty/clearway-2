@@ -292,7 +292,13 @@ async function gate(request: NextRequest) {
       // Already authenticated: skip the form and return to the origin page.
       // safeNextPath only ever yields a same-origin relative path.
       const destination = safeNextPath(request.nextUrl.searchParams.get("next"));
-      return NextResponse.redirect(new URL(destination, request.nextUrl.origin));
+      // The cookies go with the redirect (2026-12-13). getUser() above may have just renewed an expired session: the
+      // new tokens are on `response`, and a bare redirect dropped them. The page they came from (the wall's phone app,
+      // which only reads the cookie) then saw the old, expired token again and said "signed out" once more: "Sign in"
+      // seemed to do nothing. The renewed refresh token was lost the same way.
+      const back = NextResponse.redirect(new URL(destination, request.nextUrl.origin));
+      for (const c of response.cookies.getAll()) back.cookies.set(c);
+      return back;
     }
     return response;
   }
@@ -333,7 +339,8 @@ async function gate(request: NextRequest) {
       // their start page (2026-11-10): Flights if they chose it after setting the password or in Account; Timeline
       // otherwise, including for every client who never chose. A view preference only — it opens a page they have anyway.
       const prefs = ((user.user_metadata as Record<string, unknown> | undefined)?.client_prefs ?? {}) as { start?: unknown }; // metadata-ok: a view preference, never a grant
-      const to = request.nextUrl.clone(); to.pathname = holding ?? (prefs.start === "flights" ? "/client/flights" : "/client"); to.search = ""; return NextResponse.redirect(to);
+      const to = request.nextUrl.clone(); to.pathname = holding ?? (prefs.start === "flights" ? "/client/flights" : "/client"); to.search = "";
+      const home = NextResponse.redirect(to); for (const c of response.cookies.getAll()) home.cookies.set(c); return home;   // a renewed session goes with it
     }
     if (holding) {
       // a holding page, their own standing and signing out; nothing else

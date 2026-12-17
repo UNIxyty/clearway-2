@@ -5,6 +5,7 @@
 // Field record: { key, label, value, said, source, state, note, confidence, required, sent, edited?, checked?, conflict? }
 //   value is the DISPLAY value the input holds: codes, "HH:MM" (UTC) for times, "DD Mon YYYY" for the date.
 //   utc (times) is the ISO instant the value means. States follow the design table (§I6.2).
+import { aircraftBlockers } from "./v2/page.mjs";
 import { buildFlightCreate } from "./leon-payload.mjs";
 import { localToUtc, localToUtcChecked, offsetMinutes } from "./leon-lookup.mjs";
 import { tzVersion } from "../tzdata.mjs";
@@ -164,6 +165,7 @@ export function blockersFor(review, request, { lookups } = {}) {
   const out = []; const warnings = [];
   const live = review.legs.filter((l) => !l.removed && !l.inLeon);
   if (request.duplicate && !request.duplicate_resolution) out.push("Resolve the possible duplicate above first.");
+  if (request.duplicate_resolution?.action === "updated") out.push("These flights were updated in Leon already. Creating them too would make duplicates.");
   if (!live.length) out.push("No legs left to create.");
   for (const leg of live) {
     const n = leg.index + 1;
@@ -189,5 +191,8 @@ export function blockersFor(review, request, { lookups } = {}) {
     const KEY = { Departure: "departure", Arrival: "arrival", "Flight number": "flightNumber", STD: "std", STA: "sta", Registration: "registration", Passengers: "paxTotal" };
     if (!built.ok) for (const r of built.reasons) { const k = KEY[r.split(":")[0]]; if (k && said.has(k)) continue; if (/^STA is (not after|more than)/.test(r) && (said.has("std") || said.has("sta"))) continue; out.push(`Leg ${n}: ${r}.`.replace(/\.\.$/, ".")); }
   }
+  // 2.4 (ops, 2026-12-13): an aircraft type or MTOW in the request that differs from Leon's for that registration
+  // stops the send until a person says which is right. Ops call this check crucial.
+  for (const b of aircraftBlockers(review)) out.push(b);
   return { blockers: [...new Set(out)], warnings };
 }

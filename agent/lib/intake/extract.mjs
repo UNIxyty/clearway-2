@@ -244,7 +244,7 @@ export async function normalise(raw) {
       const a = await aircraftByRegistration(reg.value).catch(() => undefined);
       if (a === undefined) reg.note = "Leon did not answer the fleet check.";
       else if (!a) { reg.state = "invalid"; reg.note = "Not an aircraft of this operator in Leon."; }
-      else { reg.aircraft = { nid: a.nid, type: a.type }; if (reg.state === "extracted") { reg.state = "cross_checked"; reg.note = `In the Leon fleet${a.type ? ` as ${a.type}` : ""}`; } }
+      else { reg.aircraft = { nid: a.nid, type: a.type, ...(a.mtowKg ? { mtowKg: a.mtowKg } : {}) }; if (reg.state === "extracted") { reg.state = "cross_checked"; reg.note = `In the Leon fleet${a.type ? ` as ${a.type}` : ""}`; } }
     }
     const t = leg.aircraftType;
     if (t && t.value && /^[A-Z][A-Z0-9]{1,3}$/.test(String(t.value)) && t.said && String(t.said).trim().toUpperCase() !== String(t.value).toUpperCase() && t.state === "extracted") { t.state = "converted"; t.note = "Name → ICAO type"; }

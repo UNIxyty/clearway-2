@@ -7,6 +7,7 @@ import { WALL_FONT } from '../theme/wallFont';
 import { errorText } from '../services/errorText';
 import ErrorBoundary from './ErrorBoundary';
 import { WallPartFailed } from './DisplayGuards';
+import WxText from './WxText';
 // Remote-controlled flight-detail side overlay (Feature 5.2). A Console user
 // opens/closes it for everyone; the backend holds the authoritative state and
 // pushes display.command over SSE. On boot the current state is restored, so
@@ -84,10 +85,17 @@ function WeatherBlock({ icao, wx, s }) {
         {rows.map(([label, value]) => (
           <div key={label} style={{ display: 'contents' }}>
             <span style={s.tLabel}>{label}</span>
-            <span style={s.tVal}>{value}</span>
+            <span style={s.tVal}>{label === 'Wind' ? <WxText text={value} dark /> : value}</span>
           </div>
         ))}
       </div>
+      {/* the METAR and the TAF as published, with ops' keyword colours (design "Ops Changes Dec" 02, 2026-12-13) */}
+      {[['METAR', wx.rawText, 'metar'], ['TAF', wx.tafText, 'taf']].filter(([, text]) => text).map(([label, text, kind]) => (
+        <div key={label} data-wx-raw={kind} style={s.wxRaw}>
+          <span style={s.wxRawLabel}>{label}</span>
+          <WxText text={text} kind={kind} dark style={s.wxRawText} />
+        </div>
+      ))}
     </div>
   );
 }
@@ -472,5 +480,8 @@ function makeStyles(scale) {
       gridTemplateColumns: 'auto 1fr auto 1fr',
       gap: `${sz(4)}px ${sz(10)}px`,
     },
+    wxRaw: { display: 'flex', flexDirection: 'column', gap: sz(4), marginTop: sz(8), paddingTop: sz(8), borderTop: '1px solid #222840' },
+    wxRawLabel: { fontSize: sz(10), fontWeight: 700, letterSpacing: '0.08em', color: '#8494bd' },
+    wxRawText: { fontFamily: mono, fontSize: sz(12), lineHeight: 1.8, color: '#e6edfb', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
   };
 }

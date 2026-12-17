@@ -58,4 +58,28 @@ export async function check({ base, accounts: [c], ok }) {
   ok(statuses.every((x) => / 200$/.test(x)), "every feed a client reads answers", statuses.join(" · "));
   ok(beyond === 0 && wxBad === 0, `every flight the client is sent (${read}) is the listed fields, the weather category a category or null and only with Weather`, `${beyond} beyond · ${wxBad} weather`);
   ok(neverKeys === 0, `no answer holds a key of the never-list (${L.never.length}: limitations, checks, notamCheck, important, caa, notes…) at any depth`, `${neverKeys} found`);
+
+  // ── Service status (2026-12-13): only with the client's Service status switch, and only the filtered list. One read
+  // of one of their flights (a read of Leon, as the phone's sheet makes). Counts only in this output: no label, no line.
+  // (The rules are written out here, not imported: this script runs from a copy of scripts/ alone. The same rules,
+  // from the one module, are in shared/service-status.mjs and rig/client-feed-check.mjs.)
+  const one = aircraft.flatMap((a) => (a.flights ?? []).map((f) => ({ nid: f.flightNid, oprId: f.oprId ?? a.oprId }))).find((x) => x.nid != null);
+  if (one) {
+    const sres = await get(`/digital-wall/api/flight-services?flightNid=${encodeURIComponent(one.nid)}&oprId=${encodeURIComponent(one.oprId ?? "")}`); let sj = null; try { sj = await sres.json(); } catch { /* */ }
+    if (!switches.includes("services")) ok(sres.status === 404, "service status with the switch off: 404", sres.status);
+    else {
+      const sv = sj?.filtered ?? {}; const items = Array.isArray(sv.items) ? sv.items : [];
+      const HIDDEN = ["notam", "weather and notams", "runway analysis", "crew aware of flight", "flight briefing sent", "operation flight plan", "atc flight plan", "insurance special coverage", "files sent to crew briefing", "gendec"];
+      const norm = (x) => String(x ?? "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+      const ITEM = new Set(["key", "label", "state", "word", "lines", "where", "permits"]);
+      const lines = items.flatMap((i) => (Array.isArray(i.lines) ? i.lines : []).filter(() => !Array.isArray(i.permits)));
+      const six = lines.filter((l) => /(?<![\dA-Za-z+\-.:])\d{6}(?![\dA-Za-z\-.:])/.test(String(l))).length;
+      const prefix = [...lines, ...items.flatMap((i) => (Array.isArray(i.permits) ? i.lines ?? [] : []))].filter((l) => /:(?:notes?|pax):/i.test(String(l))).length;
+      const hidden = [...items.map((i) => i.label), ...(sv.notApplicable ?? [])].filter((l) => HIDDEN.includes(norm(l))).length;
+      const raw = items.reduce((n, i) => n + Object.keys(i).filter((k) => !ITEM.has(k)).length, 0) + (sj && "items" in sj ? 1 : 0);
+      console.log(`      service status: ${sres.status} · ${items.length} items · ${(sv.notApplicable ?? []).length} not applicable · ${six} six-digit numbers · ${prefix} note prefixes · ${hidden} hidden items · ${raw} raw keys`);
+      ok(sres.status === 200 && Object.keys(sj ?? {}).sort().join(",") === "filtered,ok,readAt", "service status with the switch on: the filtered list only", `${sres.status} ${Object.keys(sj ?? {}).join(",")}`);
+      ok(six === 0 && prefix === 0 && hidden === 0 && raw === 0, "nothing unfiltered in the client's service status: no request number, note prefix, hidden item or raw checklist key", `${six} · ${prefix} · ${hidden} · ${raw}`);
+    }
+  } else console.log("      service status: no flight to read");
 }

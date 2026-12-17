@@ -10,6 +10,7 @@ import { Button, Icon } from "../ui/primitives";
 import { Dialog, PulseDot, useCountdown } from "./controls";
 import { intakeApi, type Prepared, type RequestDetail, type SendResult } from "./api";
 import { LeonPill, errText, fieldOf, hm, plural, writeKey } from "./intake-shared";
+import { Btn } from "./v2-ui";
 import { cw } from "@/lib/portal-tokens";
 
 type Phase = { k: "review" } | { k: "sending" } | { k: "done"; result: SendResult } | { k: "error"; message: string } | { k: "cancelling" };
@@ -24,7 +25,7 @@ export function ConfirmDialog({ prepared, detail, runsAs, onFinished }: { prepar
   const scheduled = detail.request.type === "scheduled";
   const nums = legs.map((l) => l.index + 1);
   const title = prepared.resend ? `Resend ${nums.length === 1 ? `leg ${nums[0]}` : `legs ${nums.join(", ")}`} to Leon` : scheduled ? `Send ${plural(legs.length, "flight")} to Leon` : `Create ${plural(legs.length, "flight")} in Leon`;
-  const go = prepared.resend ? "Resend to Leon" : scheduled ? "Send to Leon" : "Create in Leon";
+  const go = prepared.resend ? "Resend to Leon" : "Send to Leon";   // Flight Intake v2: one word for the last step
   const reviewLegs = detail.review?.legs ?? [];
 
   const confirm = async () => {
@@ -68,22 +69,40 @@ export function ConfirmDialog({ prepared, detail, runsAs, onFinished }: { prepar
     ...(prepared.notChecked.length ? [{ k: "Not checked", lines: prepared.notChecked.map((e) => `Leg ${e.leg + 1} · ${e.label} · ${e.value}`), bg: TONE.amber.bg, color: TONE.amber.fg }] : []),
   ];
 
+  const pick = (k: string) => rows.find((r) => r.k === k)?.lines ?? [];
+  const groups: { label: string; n: string; mono?: boolean; bg?: string; color?: string; rows: { a: string; b: string; c?: string }[] }[] = [
+    { label: "FLIGHTS", n: `${legs.length} ${prepared.resend ? "to resend" : "new"}`, mono: true, rows: pick("Legs").map((a) => ({ a, b: prepared.resend ? "Resend" : "Create" })) },
+    { label: "PEOPLE", n: "", rows: pick("People").map((a) => ({ a, b: "" })) },
+    { label: "SERVICES", n: "", rows: [...pick("Services"), ...pick("In Leon")].map((a) => ({ a, b: "" })) },
+    ...(prepared.edited.length ? [{ label: "EDITED BY YOU", n: String(prepared.edited.length), color: cw.textLink, rows: pick("Changed").map((a) => ({ a, b: "Edited", c: cw.textLink })) }] : []),
+    ...(prepared.notChecked.length ? [{ label: "NOT CHECKED", n: String(prepared.notChecked.length), color: TONE.amber.fg, rows: pick("Not checked").map((a) => ({ a, b: "Low confidence", c: TONE.amber.fg })) }] : []),
+  ];
+
   return (
-    <Dialog open onClose={onClose} labelledBy={titleId} width={600} accent="primary">
-      <div style={{ background: cw.primaryTint, borderBottom: `1px solid ${cw.primaryTintBorder}`, padding: "13px 16px", display: "flex", alignItems: "center", gap: 10 }}>
-        <Icon name="send" size={16} color={cw.textLink} />
-        <span id={titleId} style={{ fontSize: 14, fontWeight: 700, flex: 1 }}>{phase.k === "done" ? leonAnswerTitle(phase.result) : title}</span>
-        {phase.k === "review" && cd && <span role="timer" style={{ ...mono({ fontSize: 12 }), color: expired ? cw.dangerText : cw.textBody }}>{expired ? "Expired" : `Expires in ${cd.text}`}</span>}
+    <Dialog open onClose={onClose} labelledBy={titleId} width={760} accent="primary">
+      {/* Flight Intake v2 (2.10): the final summary, in groups. Nothing is sent until the last button. */}
+      <div data-v2="summary" style={{ padding: "20px 24px 12px", display: "flex", flexDirection: "column", gap: 4 }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 12 }}>
+          <span id={titleId} style={{ fontSize: 16, fontWeight: 600, flex: 1 }}>{phase.k === "done" ? leonAnswerTitle(phase.result) : title}</span>
+          {phase.k === "review" && cd && <span role="timer" style={{ ...mono({ fontSize: 12 }), color: expired ? cw.dangerText : cw.textMuted }}>{expired ? "Expired" : `Expires in ${cd.text}`}</span>}
+        </div>
+        {phase.k !== "done" && <span style={{ fontSize: 13, color: cw.textBody }}>Check what goes into Leon. Nothing is sent until you press {go}.</span>}
       </div>
 
       {phase.k !== "done" && (
-        <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 2 }}>
-          {rows.map((r) => (
-            <div key={r.k} style={{ display: "grid", gridTemplateColumns: "96px 1fr", gap: 12, padding: "7px 8px", borderRadius: 7, background: r.bg ?? "transparent" }}>
-              <span style={{ fontSize: 12.5, color: cw.textMuted }}>{r.k}</span>
-              <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
-                {r.lines.map((ln, i) => <span key={i} style={{ ...(r.mono ? mono({ fontSize: 13, fontWeight: 600 }) : { fontSize: 13, fontWeight: 600 }), lineHeight: 1.45, color: r.color ?? cw.text, overflowWrap: "anywhere" }}>{ln}</span>)}
+        <div style={{ maxHeight: "min(60vh, 560px)", overflow: "auto", fontSize: 13 }}>
+          {groups.map((g) => (
+            <div key={g.label} data-v2-group={g.label}>
+              <div style={{ height: 32, padding: "0 24px", display: "flex", alignItems: "center", justifyContent: "space-between", background: g.bg ?? cw.bgSunken, borderTop: `1px solid ${cw.divider}` }}>
+                <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.08em", color: g.color ?? cw.textMuted }}>{g.label}</span>
+                <span style={{ ...mono({ fontSize: 11 }), color: cw.textMuted }}>{g.n}</span>
               </div>
+              {g.rows.map((r, i) => (
+                <div key={i} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", columnGap: 16, alignItems: "baseline", minHeight: 36, padding: "8px 24px", borderTop: `1px solid ${cw.divider}` }}>
+                  <span style={{ ...(g.mono ? mono({ fontSize: 13, fontWeight: 500 }) : {}), lineHeight: 1.5, overflowWrap: "anywhere" }}>{r.a}</span>
+                  <span style={{ fontWeight: 600, color: r.c ?? cw.text, whiteSpace: "nowrap" }}>{r.b}</span>
+                </div>
+              ))}
             </div>
           ))}
         </div>
@@ -94,9 +113,9 @@ export function ConfirmDialog({ prepared, detail, runsAs, onFinished }: { prepar
       <div style={{ padding: "12px 16px 14px", borderTop: `1px solid ${cw.divider}`, display: "flex", alignItems: "center", gap: 8 }}>
         {(phase.k === "review" || phase.k === "cancelling") && (
           <>
-            <span style={{ fontSize: 12, color: expired ? cw.dangerText : cw.textMuted, flex: 1 }}>{expired ? "This confirmation expired. Cancel and review again." : `Runs as ${prepared.runsAs ?? runsAs}. Nothing is sent until you confirm.`}</span>
-            <Button variant="secondary" size="sm" data-autofocus onClick={() => void cancel()} disabled={phase.k === "cancelling"}>Cancel</Button>
-            <Button variant="primary" size="sm" onClick={() => void confirm()} disabled={expired || phase.k === "cancelling"}>{go}</Button>
+            <span style={{ fontSize: 13, color: expired ? cw.dangerText : cw.textMuted, flex: 1 }}>{expired ? "This confirmation expired. Go back and review again." : `Runs as ${prepared.runsAs ?? runsAs}. Personal data goes to Leon and is not shown here.`}</span>
+            <Btn data-v2="summary-back" autoFocus onClick={() => void cancel()} disabled={phase.k === "cancelling"}>Back</Btn>
+            <Btn variant="primary" icon="send" data-v2="summary-send" onClick={() => void confirm()} disabled={expired || phase.k === "cancelling"}>{go}</Btn>
           </>
         )}
         {phase.k === "sending" && (
@@ -134,7 +153,7 @@ function Answer({ result }: { result: SendResult }) {
         return (
           <div key={l.index} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", borderRadius: 8, background: ok ? TONE.green.bg : bad ? TONE.red.bg : l.state === "unknown" ? TONE.amber.bg : cw.bgSunken, flexWrap: "wrap" }}>
             <span style={mono({ fontSize: 12.5, fontWeight: 700 })}>{ok ? "✓" : bad ? "✕" : "?"} LEG {l.index + 1}</span>
-            <LeonPill k={k} id={l.flightNid} />
+            <LeonPill k={k} trip={l.tripNumber} />
             {l.already && <span style={{ fontSize: 12, color: cw.textMuted }}>was already in Leon</span>}
             {bad && l.error && <span style={{ fontSize: 12.5, color: cw.dangerText }}>Leon: {l.error}</span>}
             {l.state === "unknown" && <span style={{ fontSize: 12.5, color: TONE.amber.fg }}>Leon did not answer. The agent is checking whether it exists.</span>}

@@ -131,6 +131,14 @@
   {
    "kind": "page",
    "method": "GET",
+   "route": "/agent/intake/email/00000000-0000-4000-8000-000000000000",
+   "file": "app/agent/intake/email/[id]/page.tsx",
+   "ungated": false,
+   "onList": false
+  },
+  {
+   "kind": "page",
+   "method": "GET",
    "route": "/agent/intake",
    "file": "app/agent/intake/page.tsx",
    "ungated": false,
@@ -829,6 +837,14 @@
    "method": "POST",
    "route": "/api/auth/email/request-confirmation",
    "file": "app/api/auth/email/request-confirmation/route.ts",
+   "ungated": true,
+   "onList": false
+  },
+  {
+   "kind": "api",
+   "method": "GET",
+   "route": "/api/auth/keep",
+   "file": "app/api/auth/keep/route.ts",
    "ungated": true,
    "onList": false
   },
@@ -2038,6 +2054,18 @@
     },
     {
      "method": "GET",
+     "path": "/api/phone/prefs",
+     "clientMay": true,
+     "public": false
+    },
+    {
+     "method": "PUT",
+     "path": "/api/phone/prefs",
+     "clientMay": true,
+     "public": false
+    },
+    {
+     "method": "GET",
      "path": "/api/client/view",
      "clientMay": true,
      "public": false
@@ -2182,14 +2210,32 @@
     },
     {
      "method": "GET",
+     "path": "/api/airport-lookup",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "GET",
+     "path": "/api/airport-info",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "GET",
      "path": "/api/geo/coords",
      "clientMay": true,
      "public": false
     },
     {
      "method": "GET",
-     "path": "/api/flight-services",
+     "path": "/api/fleet",
      "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "GET",
+     "path": "/api/flight-services",
+     "clientMay": true,
      "public": false
     },
     {
@@ -3179,6 +3225,78 @@
     },
     {
      "method": "GET",
+     "path": "/api/intake/v2/state",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "GET",
+     "path": "/api/intake/v2/catalogue",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "GET",
+     "path": "/api/intake/v2/countries",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "GET",
+     "path": "/api/intake/requests/00000000-0000-4000-8000-000000000000/v2/services",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "PUT",
+     "path": "/api/intake/requests/00000000-0000-4000-8000-000000000000/v2/services",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "GET",
+     "path": "/api/intake/requests/00000000-0000-4000-8000-000000000000/v2/people",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "PUT",
+     "path": "/api/intake/requests/00000000-0000-4000-8000-000000000000/v2/people",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "GET",
+     "path": "/api/intake/requests/00000000-0000-4000-8000-000000000000/v2/leon-matches",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "GET",
+     "path": "/api/intake/requests/00000000-0000-4000-8000-000000000000/v2/result",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "POST",
+     "path": "/api/intake/requests/00000000-0000-4000-8000-000000000000/v2/update/prepare",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "POST",
+     "path": "/api/intake/v2/update/00000000-0000-4000-8000-000000000000/confirm",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "GET",
+     "path": "/api/intake/v2/update/00000000-0000-4000-8000-000000000000",
+     "clientMay": false,
+     "public": false
+    },
+    {
+     "method": "GET",
      "path": "/api/intake/settings",
      "clientMay": false,
      "public": false
@@ -3268,14 +3386,17 @@
      "public": false
     }
    ],
-   "unmade": []
+   "unmade": [
+    "GET re:^\\/api\\/intake\\/requests\\/([0-9a-f-]{36})\\/email\\/(cid\\/.+|image)$"
+   ]
   }
  ],
  "clientSwitches": [
   "flight_board",
   "weather",
   "notams",
-  "radar"
+  "radar",
+  "services"
  ],
  "clientFlight": {
   "fields": [

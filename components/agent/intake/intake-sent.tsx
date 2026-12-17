@@ -42,7 +42,7 @@ export function SentSection({ detail, rawOpen, setRawOpen, resolveLeg, reload = 
   const http = [...new Set(writes.map((w) => w.httpStatus).filter((x) => x != null))].join("/");
   const rawSum = `Leon GraphQL createTrip / flightCreate${http ? ` · HTTP ${http}` : ""}${detail.sent.lastMs != null ? ` · ${fmtDur(detail.sent.lastMs)}` : ""}${nPut ? ` · then ${nPut} checklist writes` : ""}`;
   const reqJson = JSON.stringify(writes.map((w) => ({ leg: w.leg + 1, ...(w.payload ?? {}) })), null, 2);
-  const resJson = JSON.stringify(writes.map((w) => ({ leg: w.leg + 1, state: w.state, httpStatus: w.httpStatus, flightNid: w.flightNid, tripNid: w.tripNid, error: w.error, ms: w.ms, at: w.at })), null, 2);
+  const resJson = JSON.stringify(writes.map((w) => ({ leg: w.leg + 1, state: w.state, httpStatus: w.httpStatus, tripNumber: w.tripNumber ?? null, flightNid: w.flightNid, tripNid: w.tripNid, error: w.error, ms: w.ms, at: w.at })), null, 2);
 
   return (
     <section aria-label="What was sent to Leon" style={{ ...CARD, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 12 }}>
@@ -60,7 +60,7 @@ export function SentSection({ detail, rawOpen, setRawOpen, resolveLeg, reload = 
                 <span style={mono({ fontSize: 13, fontWeight: 600 })}>{l ? legRoute(l) : "—"}</span>
                 <span style={{ justifySelf: "start" }}><LeonPill k={k} /></span>
                 <span style={{ fontSize: 13, color: cw.textBody }}>
-                  {w.state === "in_leon" ? <>Created as <span style={mono({ fontWeight: 600 })}>{w.flightNid}</span>{w.by ? <span style={{ color: cw.textMuted }}> · by {w.by}</span> : null}</>
+                  {w.state === "in_leon" ? <>Created{w.tripNumber ? <> in <span style={mono({ fontWeight: 600 })} data-leon-trip="">trip {w.tripNumber}</span></> : <span style={{ color: cw.textMuted }}> (trip number not read)</span>}{w.by ? <span style={{ color: cw.textMuted }}> · by {w.by}</span> : null}</>
                     : w.state === "not_in_leon" ? <>Refused by Leon. Not created.{w.error ? <span style={{ color: cw.dangerText }}> {w.error}</span> : null}{w.resolvedBy ? <span style={{ color: cw.textMuted }}> · confirmed not in Leon by {w.resolvedBy}</span> : null}</>
                     : w.state === "sending" ? "Waiting for Leon." : w.state === "unknown" ? "Leon did not answer." : "Not sent."}
                 </span>

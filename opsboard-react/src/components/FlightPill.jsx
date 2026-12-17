@@ -621,6 +621,11 @@ export default function FlightPill({
     timesRow: V.timesRow,
   };
 
+  // The unconfirmed ring's thickness (2026-12-13, Bug Report 9): it was a fixed 2 px, a hairline on the ops room wall,
+  // whose pills are 18 px tall and read from across the room (ops: "the ring doesn't show"). Now it grows with the pill,
+  // never under 3 px, and carries a glow of its own colour.
+  const ringW = Math.max(3, Math.round(F.body * 0.16));
+
   // NTM/WX/IMP/CAA markers render via the shared <FlightMarkers> row.
 
   // The fill comes straight from the Leon-derived movement state — a delayed
@@ -918,12 +923,13 @@ export default function FlightPill({
           data-unconfirmed-ring=""
           style={{
             position: 'absolute',
-            left: -2,
-            right: -2,
-            top: Math.max(0, Math.round((F.band - F.body) / 2)) - 2,
-            height: F.body + 4,
+            left: -ringW,
+            right: -ringW,
+            top: Math.max(0, Math.round((F.band - F.body) / 2)) - ringW,
+            height: F.body + ringW * 2,
             borderRadius: 99,
-            border: `2px solid ${c.unconfirmedRing}`,
+            border: `${ringW}px solid ${c.unconfirmedRing}`,
+            boxShadow: `0 0 ${ringW * 2}px ${withAlpha(c.unconfirmedRing, 0.85)}`,
             pointerEvents: 'none',
             zIndex: 2,
           }}
@@ -934,10 +940,10 @@ export default function FlightPill({
           data-mvt-ring=""
           style={{
             position: 'absolute',
-            left: flight.isConfirmed === false ? -5 : -2,
-            right: flight.isConfirmed === false ? -5 : -2,
-            top: Math.max(0, Math.round((F.band - F.body) / 2)) - (flight.isConfirmed === false ? 5 : 2),
-            height: F.body + (flight.isConfirmed === false ? 10 : 4),
+            left: flight.isConfirmed === false ? -(ringW + 3) : -2,
+            right: flight.isConfirmed === false ? -(ringW + 3) : -2,
+            top: Math.max(0, Math.round((F.band - F.body) / 2)) - (flight.isConfirmed === false ? ringW + 3 : 2),
+            height: F.body + (flight.isConfirmed === false ? (ringW + 3) * 2 : 4),
             borderRadius: 99,
             border: `2px solid ${c.mvtRing}`,
             pointerEvents: 'none',

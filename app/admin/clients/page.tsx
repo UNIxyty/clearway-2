@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import PortalShell from "@/components/portal/Shell";
 import MaskIcon from "@/components/portal/Icon";
 import PageContent from "@/components/portal/PageContent";
+import { FleetPicker, type FleetAircraft } from "./fleet-picker";
 import { Button, Callout, EmptyState, Modal, Skeleton, TableCard, TextInput, useToast } from "@/components/kit";
 import { OFFLINE } from "@/lib/error-text";
 import "./clients.css";
@@ -23,14 +24,14 @@ type ClientRow = {
   status: "requested" | "approved" | "refused" | "removed"; scope: ScopeEntry[]; switches: string[]; passenger_level: Level; consent: boolean;
   requested_at: string; decided_at: string | null; decided_by_email: string | null; decision_note: string;
 };
-type Catalogue = { operators: Array<{ oprId: string; name: string }>; registrations: Array<{ registration: string; oprId: string; operatorName: string; type: string }>; trips: Array<{ trip: string; oprId: string; operatorName: string; registrations: string[]; first: string; last: string }>; operatorsOk: boolean; wallOk: boolean };
+type Catalogue = { operators: Array<{ oprId: string; name: string }>; registrations: FleetAircraft[]; trips: Array<{ trip: string; oprId: string; operatorName: string; registrations: string[]; first: string; last: string }>; operatorsOk: boolean; wallOk: boolean };
 type Filter = { kind: "operator" | "registration" | "trip"; value: string; label: string };
 type Decision = { id: number; client_id: string; kind: string; actor_email: string | null; detail: Record<string, unknown>; note: string; created_at: string };
 type Editor = { scope: ScopeEntry[]; switches: string[]; level: Level; consent: boolean; note: string; kind: ScopeEntry["kind"]; value: string };
 
 // Only today's switches have an icon and a hint: a retired one (lib/clients/switches.mjs) is never drawn as a switch.
-const SWITCH_ICON: Record<string, string> = { flight_board: "plane", weather: "cloud-sun", notams: "radio-tower", radar: "radar" };
-const SWITCH_HINT: Record<string, string> = { flight_board: "Their flights with times and status. Without it they see nothing else.", weather: "METAR and TAF for the airports on their flights.", notams: "NOTAMs for those airports, by category.", radar: "Live position of their aircraft." };
+const SWITCH_ICON: Record<string, string> = { flight_board: "plane", weather: "cloud-sun", notams: "radio-tower", radar: "radar", services: "clipboard-check" };
+const SWITCH_HINT: Record<string, string> = { flight_board: "Their flights with times and status. Without it they see nothing else.", weather: "METAR and TAF for the airports on their flights.", notams: "NOTAMs for those airports, by category.", radar: "Live position of their aircraft.", services: "A summary of the flight’s services and their status. Internal notes, request numbers and ops-only items are never shown." };
 const KIND_META: Record<ScopeEntry["kind"], { label: string; short: string; icon: string; means: string; placeholder: string }> = {
   operator: { label: "Leon operator", short: "Operator", icon: "building-2", means: "Every flight of this operator", placeholder: "Leon operator id, e.g. cwy-cwy" },
   registration: { label: "Aircraft registration", short: "Registration", icon: "plane", means: "Every flight of this aircraft", placeholder: "e.g. YL-PSA" },
@@ -63,9 +64,10 @@ type EditorProps = {
   c: ClientRow; ed: Editor; setEd: (e: Editor) => void; busy: boolean;
   matchCount: (scope: ScopeEntry[]) => number; suggestionFor: (c: ClientRow) => { kind: ScopeEntry["kind"]; value: string; why: string } | null;
   onSave: (c: ClientRow) => void; onRefuse: (c: ClientRow) => void; onCancel: () => void; onRemove: (c: ClientRow) => void;
-  scopeItems: SuggestItem[]; scopeLoading: boolean; scopeUnavailable: string | null;
+  scopeItems: SuggestItem[]; scopeLoading: boolean; scopeUnavailable: string | null; fleet: FleetAircraft[];
 };
-function ClientEditor({ c, ed, setEd, busy, matchCount, suggestionFor, onSave, onRefuse, onCancel, onRemove, scopeItems, scopeLoading, scopeUnavailable }: EditorProps) {
+function ClientEditor({ c, ed, setEd, busy, matchCount, suggestionFor, onSave, onRefuse, onCancel, onRemove, scopeItems, scopeLoading, scopeUnavailable, fleet }: EditorProps) {
+  const [picking, setPicking] = useState(false);
   const isEdit = c.status === "approved";
   const base = { scope: normaliseScope(c.scope) as ScopeEntry[], switches: normaliseSwitches(c.switches), level: c.passenger_level };
   const blocked = !ed.scope.length || !ed.switches.includes("flight_board") || (ed.level === "documents" && !ed.consent);
@@ -96,7 +98,11 @@ function ClientEditor({ c, ed, setEd, busy, matchCount, suggestionFor, onSave, o
               {sug && <div className="flex flex-wrap items-center gap-2 rounded-[10px] border border-cw-border bg-cw-bg-sunken px-3 py-2.5"><MaskIcon name="lightbulb" size={15} className="text-cw-text-muted" /><span className="min-w-[180px] flex-1 text-[13px] leading-snug text-cw-text-body">Suggested: <span className="font-mono font-semibold text-cw-text">{sug.value}</span> · {sug.why}</span><Button size="sm" variant="secondary" icon="plus" onClick={() => add(sug.kind, sug.value)}>Add</Button></div>}
             </div>
             <div className="flex flex-col gap-2 border-t border-cw-divider pt-3">
-              <span className="text-[12.5px] font-semibold text-cw-text-muted">Add to scope</span>
+              <div className="flex min-h-9 items-center gap-2"><span className="flex-1 text-[12.5px] font-semibold text-cw-text-muted">Add to scope</span>
+                {/* the whole Leon fleet, grouped by operator (design "Ops Changes Dec" 03, 2026-12-14) */}
+                <Button size="sm" variant="secondary" onClick={() => setPicking(true)} data-add-aircraft=""><MaskIcon name="plus" size={16} className="text-cw-text-muted" />Add aircraft</Button></div>
+              <FleetPicker open={picking} company={c.company} fleet={fleet} scope={ed.scope} loading={scopeLoading} unavailable={scopeUnavailable}
+                onAdd={(regs) => setEd({ ...ed, scope: normaliseScope([...ed.scope, ...regs.map((value) => ({ kind: "registration", value }))]) as ScopeEntry[], value: "" })} onClose={() => setPicking(false)} />
               {/* only what exists: an operator in Leon, an aircraft in the fleet, a trip on the wall (2026-11-02) */}
               <SmartSearch items={scopeItems} kinds={["operator", "registration", "trip"]} label="Add to scope" placeholder="Operator, registration or trip number" loading={scopeLoading} unavailable={scopeUnavailable}
                 onPick={(it) => add(it.kind as ScopeEntry["kind"], it.value)} dataAttr="data-scope-search" />
@@ -354,7 +360,7 @@ export default function AdminClientsPage() {
                       {openId !== r.id && <div className="flex gap-2"><Button variant="secondary" size="sm" disabled={busy} onClick={() => void refuse(r)}>Refuse</Button><Button size="sm" icon="chevron-down" onClick={() => open(r)} data-review>Review</Button></div>}
                     </div>
                   </div>
-                  {openId === r.id && ed && <ClientEditor c={r} ed={ed} setEd={setEd} busy={busy} matchCount={matchCount} suggestionFor={suggestionFor} onSave={(c) => void save(c)} onRefuse={(c) => void refuse(c)} onCancel={close} onRemove={(c) => { setRemoving(c); setConfirmText(""); }} scopeItems={scopeItems} scopeLoading={catState === "loading"} scopeUnavailable={scopeUnavailable} />}
+                  {openId === r.id && ed && <ClientEditor c={r} ed={ed} setEd={setEd} busy={busy} matchCount={matchCount} suggestionFor={suggestionFor} onSave={(c) => void save(c)} onRefuse={(c) => void refuse(c)} onCancel={close} onRemove={(c) => { setRemoving(c); setConfirmText(""); }} scopeItems={scopeItems} scopeLoading={catState === "loading"} scopeUnavailable={scopeUnavailable} fleet={cat?.registrations ?? []} />}
                 </div>
               ))}
             </TableCard>
@@ -377,7 +383,7 @@ export default function AdminClientsPage() {
                     <span className="cl-approved-wide-flex flex-col gap-0.5 font-mono text-[12.5px] text-cw-text-body"><span>{(a.decided_at ?? "").slice(0, 10)}</span><span className="font-sans text-[12px] text-cw-text-muted">by {a.decided_by_email ?? "—"}</span></span>
                     <span className="flex justify-end gap-1.5">{openId !== a.id && <Button variant="secondary" size="sm" icon="sliders-horizontal" onClick={() => open(a)} data-change>Change</Button>}</span>
                   </div>
-                  {openId === a.id && ed && <ClientEditor c={a} ed={ed} setEd={setEd} busy={busy} matchCount={matchCount} suggestionFor={suggestionFor} onSave={(c) => void save(c)} onRefuse={(c) => void refuse(c)} onCancel={close} onRemove={(c) => { setRemoving(c); setConfirmText(""); }} scopeItems={scopeItems} scopeLoading={catState === "loading"} scopeUnavailable={scopeUnavailable} />}
+                  {openId === a.id && ed && <ClientEditor c={a} ed={ed} setEd={setEd} busy={busy} matchCount={matchCount} suggestionFor={suggestionFor} onSave={(c) => void save(c)} onRefuse={(c) => void refuse(c)} onCancel={close} onRemove={(c) => { setRemoving(c); setConfirmText(""); }} scopeItems={scopeItems} scopeLoading={catState === "loading"} scopeUnavailable={scopeUnavailable} fleet={cat?.registrations ?? []} />}
                 </div>
               ))}
             </TableCard>

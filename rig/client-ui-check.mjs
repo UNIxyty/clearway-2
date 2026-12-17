@@ -186,7 +186,7 @@ for (const theme of ["light", "dark"]) {
       ok(await page.locator('[data-switch="flight_board"]').isDisabled(), "editor: Flight board is required (cannot be turned off)");
       // the retired switches (2026-11-10, 2026-11-15): none of the seven is in the editor; the four that exist are
       const shown = await page.locator("[data-switch]").evaluateAll((els) => els.map((e) => e.getAttribute("data-switch")));
-      ok(RETIRED_SWITCH_KEYS.length === 7 && shown.every((k) => !RETIRED_SWITCH_KEYS.includes(k)) && [...shown].sort().join(",") === ACTIVE_SWITCHES.map((x) => x.key).sort().join(",") && ACTIVE_SWITCHES.length === 4, "editor: the four switches that exist (board, weather, NOTAMs, radar), and none of the seven retired ones (Limitations, Important, CAA, service status, NOTAM check, Documents, Airport search)", shown.join(","));
+      ok(RETIRED_SWITCH_KEYS.length === 7 && shown.every((k) => !RETIRED_SWITCH_KEYS.includes(k)) && [...shown].sort().join(",") === ACTIVE_SWITCHES.map((x) => x.key).sort().join(",") && ACTIVE_SWITCHES.length === 5, "editor: the four switches that exist (board, weather, NOTAMs, radar), and none of the seven retired ones (Limitations, Important, CAA, service status, NOTAM check, Documents, Airport search)", shown.join(","));
       // a switch toggled: radar off, then on again (every switch a client can have starts on)
       await page.locator('[data-switch="radar"]').click(); await page.locator('[data-switch="radar"]').click();
       await page.locator('[data-level="names"]').click();
@@ -268,8 +268,11 @@ for (const theme of ["light", "dark"]) {
         opsTitles: inBoard.map((e) => e.getAttribute("title") || "").filter((t) => /limitation|important|caa details|notam alert|unreviewed notam/i.test(t)),
         rings: document.querySelectorAll("[data-mvt-ring], [data-unconfirmed-ring]").length,
         old: ["[data-prev-day]", "[data-next-day]", "[data-zoom-in]", "[data-zoom-out]", "[data-go-now]", "[data-legend]", "[data-aircraft-head]", "[data-day-tag]", '[data-card="coming-up"]', "[data-agenda-row]", "[data-all-flights]"].filter((q) => document.querySelector(q)),
-        liveWords: /Flight data is live/.test(document.body.innerText) };
+        liveWords: /Flight data is live/.test(document.body.innerText),
+        opsOnly: { permanent: /PERMANENT:/.test(document.body.innerText), list: document.querySelectorAll("[data-wall-limitations]").length, sign: document.querySelectorAll("[data-wall-notam-sign]").length, signWords: /NOTAM CHECKED|CHECK NOTAM/.test(document.body.innerText) } };
     });
+    // back on the ops wall since 2026-12-13 (the PERMANENT: limitations list, the NOTAM CHECKED sign): never on a client's
+    ok(!tl.opsOnly.permanent && tl.opsOnly.list === 0 && tl.opsOnly.sign === 0 && !tl.opsOnly.signWords, `${tag} Timeline: no "PERMANENT:" limitations list and no NOTAM CHECKED sign (the ops wall's own)`, JSON.stringify(tl.opsOnly));
     ok(tl.headH >= 90 && tl.utc && tl.agenda && tl.barH === 48 && tl.barAbove, `${tag} Timeline: the ops clock bar (with UTC) and the ops sidebar (TIMELINE AGENDA), under the 48 px bar`, JSON.stringify({ headH: tl.headH, barH: tl.barH, barAbove: tl.barAbove, utc: tl.utc, agenda: tl.agenda }));
     ok(tl.wx, `${tag} Timeline: the WX AGENDA legend is there (their Weather switch is on)`);
     ok(tl.chips === 0 && tl.opsTitles.length === 0 && tl.rings === 0, `${tag} Timeline: no IMP, CAA or NTM chips, no limitation circles and no MVT or unconfirmed rings on their pills`, JSON.stringify({ chips: tl.chips, titles: tl.opsTitles.slice(0, 4), rings: tl.rings }));

@@ -192,11 +192,14 @@ export const RAIL_GUTTER = RAIL_LEFT + RAIL_BTN + 8;
  * The Flights list: search, then the flights by UTC day. `days`: [{ key, ms, flights }] already filtered by the search.
  * The rows stand beside the rail (RAIL_GUTTER), so the list needs no empty room under its last row.
  */
-export function FlightsList({ days, total, nowMs, state, failed, empty, onOpen, dim, query, setQuery, scrollRef }) {
+export function FlightsList({ days, total, nowMs, state, failed, empty, onOpen, dim, query, setQuery, scrollRef, span = 'day', onSpan, spanNote }) {
   return (
     <div data-view="flights" data-state={state} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      <div style={{ flex: 'none', padding: '8px 16px', borderBottom: `1px solid ${c('l1')}` }}>
-        <div style={{ height: 44, display: 'flex', alignItems: 'center', gap: 8, padding: '0 0 0 12px', borderRadius: 8, border: `1px solid ${c('l2')}`, background: c('bg2') }}>
+      <div style={{ flex: 'none', padding: '8px 16px', borderBottom: `1px solid ${c('l1')}`, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {/* v4: Day · Week · All above the search; the choice follows the person's account */}
+        {onSpan ? <Segmented label="Which days the list shows" options={SPAN_OPTIONS} value={span} onChange={onSpan} data-list-span={span} style={{ background: 'transparent' }} /> : null}
+        {spanNote ? <div role="alert" data-span-note="" style={{ fontSize: 13, lineHeight: 1.45, color: c('bad') }}>{spanNote}</div> : null}
+        <div style={{ height: 44, display: 'flex', alignItems: 'center', gap: 8, padding: '0 0 0 12px', borderRadius: 8, border: `1px solid ${c('l2')}`, background: c('s1') }}>
           <Icon name="search" size={16} color={c('t3')} />
           <input data-search="" type="search" inputMode="search" enterKeyHint="search" autoComplete="off" autoCorrect="off" autoCapitalize="characters" spellCheck={false} aria-label="Search flights"
             placeholder="Callsign, registration, airport" value={query} onChange={(e) => setQuery(e.target.value)}
@@ -236,30 +239,44 @@ function ListRow({ p, onOpen }) {
   const st = listStatus(p);
   const dimmed = p.status === 'cancelled' || p.status === 'arrived';
   const deco = p.status === 'cancelled' ? 'line-through' : 'none';
+  // v4: the time column is a fixed 64 px and never shortens (STD over STA); the registration stands beside the
+  // callsign; the second line is the route, then the operator, which is what gives way on a narrow phone
   return (
     <button type="button" data-flight-row={p.id} data-status={p.status} onClick={() => onOpen(p.id)} className="cw3-press"
       aria-label={`${p.cs}, ${p.adep} ${p.depT} to ${p.ades} ${p.arrT} UTC, ${st.t}`}
-      style={{ width: '100%', minHeight: 56, padding: `8px 16px 8px ${RAIL_GUTTER}px`, display: 'grid', gridTemplateColumns: '48px minmax(0,1fr) auto', alignItems: 'center', columnGap: 12, borderBottom: `1px solid ${c('l1')}`, textAlign: 'left' }}>
-      <span style={{ ...MONO, fontSize: 13, fontWeight: 700, color: dimmed ? c('t3') : c('t1'), textDecoration: deco, whiteSpace: 'nowrap' }}>{p.depT || '--:--'}<span style={{ fontSize: 11, fontWeight: 400, color: c('t4') }}>Z</span></span>
-      <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0, whiteSpace: 'nowrap' }}>
-          <span style={{ ...MONO, fontSize: 13, fontWeight: 700, color: dimmed ? c('t3') : c('t1') }}>{p.cs}</span>
-          <span style={{ ...MONO, fontSize: 11, color: c('t3'), overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.reg}</span>
-        </span>
-        <span style={{ ...MONO, fontSize: 11, color: c('t3'), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.adep} → {p.ades} · {p.arrT || '--:--'}Z{p.nextDay ? ' +1' : ''}</span>
+      style={{ width: '100%', minHeight: 56, padding: `8px 16px 8px ${RAIL_GUTTER}px`, display: 'grid', gridTemplateColumns: '64px minmax(0,1fr) auto', alignItems: 'center', columnGap: 12, borderBottom: `1px solid ${c('l1')}`, textAlign: 'left' }}>
+      <span data-row-time="" style={{ width: 64, display: 'flex', flexDirection: 'column', gap: 4, whiteSpace: 'nowrap' }}>
+        <span data-row-std="" style={{ ...MONO, fontSize: 13, lineHeight: 1, fontWeight: 700, color: dimmed ? c('t3') : c('t1'), textDecoration: deco }}>{p.depT || '--:--'}</span>
+        <span data-row-sta="" style={{ ...MONO, fontSize: 11, lineHeight: 1, color: c('t4'), textDecoration: deco }}>{p.arrT || '--:--'}{p.nextDay ? <span style={{ color: c('t2') }}> +1</span> : null}</span>
       </span>
-      <span style={{ ...MONO, fontSize: 11, fontWeight: 700, color: st.fg, whiteSpace: 'nowrap' }}>{st.t}</span>
+      <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
+          <span style={{ ...MONO, flex: 'none', fontSize: 13, lineHeight: 1, fontWeight: 700, color: dimmed ? c('t3') : c('t1') }}>{p.cs}</span>
+          <span data-row-reg="" style={{ ...MONO, minWidth: 0, fontSize: 11, lineHeight: 1, color: c('t4'), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.reg}</span>
+        </span>
+        <span data-row-route="" style={{ minWidth: 0, fontSize: 13, lineHeight: 1.2, color: c('t3'), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <span style={{ ...MONO, fontSize: 11 }}>{p.adep} → {p.ades}</span>{p.operator ? ` · ${p.operator}` : ''}
+        </span>
+      </span>
+      <span style={{ ...MONO, fontSize: 11, fontWeight: 700, color: st.fg, whiteSpace: 'nowrap', textAlign: 'right' }}>{st.t}</span>
     </button>
   );
 }
 
 /** The flights of today and tomorrow (UTC) by day, plus anything from before that has not landed yet. */
-export function groupDays(flights, nowMs) {
+/** The Flights list's spans (v4, 2026-12-13): today; today and the six days after; everything the schedule holds. */
+export const SPAN_OPTIONS = [{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }, { value: 'all', label: 'All' }];
+const SPAN_LAST_DAY = { day: 0, week: 6, all: Infinity };
+/** What a span covers, in words for the empty messages. */
+export const spanWords = (span) => (span === 'week' ? 'in the next seven days' : span === 'all' ? 'on the schedule' : 'today');
+
+export function groupDays(flights, nowMs, span = 'day') {
   const today = utcDay(nowMs);
+  const last = today + (SPAN_LAST_DAY[span] ?? 0);
   const map = new Map();
   for (const p of flights) {
     const d = utcDay(p.depMs);
-    if (!Number.isFinite(d) || d > today + 1) continue;
+    if (!Number.isFinite(d) || d > last) continue;
     if (d < today && !(p.status === 'airborne' || (p.arrMs >= nowMs && p.status !== 'arrived' && p.status !== 'cancelled'))) continue;
     if (!map.has(d)) map.set(d, { key: String(d), ms: d * 86_400_000, flights: [] });
     map.get(d).flights.push(p);
@@ -296,10 +313,10 @@ export function BottomBar({ view, range, onRange, filterLabel, hiddenCount, unre
 /** The rail, bottom left: over the timeline's lanes, and in its own column beside the Flights list (RAIL_GUTTER). items: [{ key, icon, label, active, onClick }] */
 export function Rail({ items }) {
   return (
-    <nav data-rail="" aria-label="Views" style={{ position: 'absolute', left: RAIL_LEFT, bottom: 12, zIndex: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
-      {items.map((it) => (
+    <nav data-rail="" aria-label="Views" style={{ position: 'absolute', left: RAIL_LEFT, bottom: 12, zIndex: 6, display: 'flex', flexDirection: 'column', borderRadius: 4, background: c('bg2'), border: `1px solid ${c('l2')}`, overflow: 'hidden' }}>
+      {items.map((it, i) => (
         <button key={it.key} type="button" data-rail-btn={it.key} aria-label={it.label} title={it.label} aria-current={it.active ? 'page' : undefined} onClick={it.onClick} className="cw3-press"
-          style={{ width: RAIL_BTN, height: RAIL_BTN, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 4, border: `1px solid ${c('l2')}`, background: it.active ? c('s2') : c('bg2'), color: it.active ? c('t1') : c('t3') }}>
+          style={{ width: RAIL_BTN, height: RAIL_BTN, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 0, borderTop: i ? `1px solid ${c('l2')}` : 0, background: it.active ? c('s2') : 'transparent', color: it.active ? c('t1') : c('t3') }}>
           <Icon name={it.icon} size={20} />
         </button>
       ))}

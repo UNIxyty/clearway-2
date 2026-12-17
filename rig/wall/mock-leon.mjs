@@ -60,6 +60,9 @@ const FIELDS = {
   ChecklistItem: ["cdNid", "csId", "definition"],
 };
 const hooks = new Map(); // oprId -> [{ label, webhookUrl, subscription }]
+// the rig control's memory: each flight as the mock started it, and the flights flightList leaves out
+const ORIGINAL = new Map(FLIGHTS.map((f) => [f.flightNid, { s: f.startTimeUTC, e: f.endTimeUTC, fw: { ...f.flightWatch } }]));
+const OMIT = new Set();
 const within = (f, a, b) => Date.parse(f.endTimeUTC) >= Date.parse(a) && Date.parse(f.startTimeUTC) <= Date.parse(b);
 
 http.createServer((req, res) => {
@@ -68,6 +71,24 @@ http.createServer((req, res) => {
     const json = (o) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
     if (path === "/access_token/refresh/") { res.writeHead(200, { "content-type": "text/plain" }); return res.end(`rig-wall-access-${opr}`); }
     if (path === "/.well-known/keys/leon-subscriptions-webhook-1.pub") { res.writeHead(404); return res.end(); }
+    // Rig control (2026-12-13, rig/wall/etd-move-check.mjs): move one invented flight's times the way Leon does when ops
+    // re-plan it. POST /<opr>/rig/flight-time { flightNo, etdMin?, etaMin?, stdShiftMin?, omitFromList?, reset? }:
+    //   etdMin / etaMin   the flight-watch ETD / ETA, in minutes from the flight's ORIGINAL schedule (null clears it);
+    //   stdShiftMin       the schedule itself (startTimeUTC and endTimeUTC), in minutes from the original;
+    //   omitFromList      true: flightList leaves the flight out while flight(flightNid:) still answers it;
+    //   reset             everything back as the mock started. Answers the flight's times. Loopback only, like the mock.
+    if (path === "/rig/flight-time" && req.method === "POST") {
+      let o = {}; try { o = JSON.parse(body || "{}"); } catch { /* an empty order */ }
+      const f = FLIGHTS.find((x) => x.flightNo === o.flightNo);
+      if (!f) { res.writeHead(404, { "content-type": "application/json" }); return res.end(JSON.stringify({ ok: false, error: "no such invented flight" })); }
+      const o0 = ORIGINAL.get(f.flightNid); const plus = (iso, min) => new Date(Date.parse(iso) + min * M).toISOString().replace(/\.\d+Z$/, "Z");
+      if (o.reset) { f.startTimeUTC = o0.s; f.endTimeUTC = o0.e; f.flightWatch = { ...o0.fw }; OMIT.delete(f.flightNid); }
+      if (Number.isFinite(o.stdShiftMin)) { f.startTimeUTC = plus(o0.s, o.stdShiftMin); f.endTimeUTC = plus(o0.e, o.stdShiftMin); }
+      if (o.etdMin === null) { delete f.flightWatch.etd; delete f.flightWatch.etdIso; } else if (Number.isFinite(o.etdMin)) { f.flightWatch.etd = f.flightWatch.etdIso = plus(o0.s, o.etdMin); }
+      if (o.etaMin === null) { delete f.flightWatch.eta; delete f.flightWatch.etaIso; } else if (Number.isFinite(o.etaMin)) { f.flightWatch.eta = f.flightWatch.etaIso = plus(o0.e, o.etaMin); }
+      if (o.omitFromList === true) OMIT.add(f.flightNid); else if (o.omitFromList === false) OMIT.delete(f.flightNid);
+      return json({ ok: true, flightNid: f.flightNid, flightNo: f.flightNo, startTimeUTC: f.startTimeUTC, endTimeUTC: f.endTimeUTC, etd: f.flightWatch.etd ?? null, eta: f.flightWatch.eta ?? null, omitted: OMIT.has(f.flightNid) });
+    }
     if (path !== "/api/graphql/") { res.writeHead(404); return res.end(); }
     if (req.headers.authorization !== `Bearer rig-wall-access-${opr}`) { res.writeHead(401); return res.end("{}"); }
     const { query = "", variables = {} } = JSON.parse(body || "{}");
@@ -106,7 +127,7 @@ http.createServer((req, res) => {
     if (/getModifiedFlightList/.test(query)) return json({ data: { getModifiedFlightList: [] } });
     if (/operator\s*{\s*oprNid/.test(query)) return json({ data: { operator: { oprNid: 1 } } });
     const win = /timeInterval:\s*{\s*start:\s*"([^"]+)",\s*end:\s*"([^"]+)"/.exec(query);
-    if (/flightList/.test(query)) return json({ data: { flightList: mine ? FLIGHTS.filter((f) => !win || within(f, win[1], win[2])) : [] } });
+    if (/flightList/.test(query)) return json({ data: { flightList: mine ? FLIGHTS.filter((f) => !OMIT.has(f.flightNid) && (!win || within(f, win[1], win[2]))) : [] } });
     const nid = Number(/flightNid:\s*(\d+)/.exec(query)?.[1]);
     if (nid) return json({ data: { flight: (mine && FLIGHTS.find((f) => f.flightNid === nid)) || null } });
     return json({ errors: [{ message: "The rig's Leon does not answer this query." }] });

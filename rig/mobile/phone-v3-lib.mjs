@@ -291,13 +291,14 @@ const notamText = (id, icao, e) => `${id} NOTAMN\nQ) XXXX/QMRLC/IV/NBO/A/000/999
  * POST …/ack flips the airport, as the wall does, and answers with the whole round. Returns the round (`st`) and
  * the posts seen (`acks`).
  */
-export async function notamStandIn(ctx, { todo = "LSGG", done = "EVRA" } = {}) {
+/** `also`: numbers of the airport's real (rig) NOTAMs to flag too, so the Airport sheet's NEW mark has something to match. */
+export async function notamStandIn(ctx, { todo = "LSGG", done = "EVRA", also = [] } = {}) {
   const nowIso = new Date().toISOString();
   const item = (id, icao, e, flagged) => ({ number: id, text: notamText(id, icao, e), inWindow: true, matches: flagged ? [{ group: "Runway" }, { group: "Closure" }] : [] });
   const a1 = [item("A1234/26", todo, "RWY 04/22 CLSD FOR MAINT. INVENTED NOTAM FOR THE RIG WITH A LONG LINE OF TEXT THAT HAS TO WRAP INSIDE THE SHEET AND NOT RUN PAST ITS EDGE.", true), item("A1235/26", todo, "TWY B CLSD BTN TWY C AND TWY D. INVENTED.", true), item("A1236/26", todo, "BIRD ACTIVITY IN THE VICINITY OF THE AIRPORT. INVENTED.", false)];
   const a2 = [item("B0042/26", done, "ILS RWY 18 U/S. INVENTED.", true)];
   const st = { ok: true, day: nowIso.slice(0, 10), ranAt: nowIso, lastRunError: null, done: 1, total: 2, airports: [
-    { icao: todo, name: "Invented Airport With A Fairly Long Name International", checked: null, error: null, all: a1, filtered: a1.slice(0, 2), notamsAsOf: nowIso, flights: ["TST102", "TST301"] },
+    { icao: todo, name: "Invented Airport With A Fairly Long Name International", checked: null, error: null, all: a1, filtered: [...a1.slice(0, 2), ...also.map((n) => item(n, todo, "FLAGGED FROM THE AIRPORT'S OWN LIST. INVENTED.", true))], notamsAsOf: nowIso, flights: ["TST102", "TST301"] },
     { icao: done, name: "Invented Field", checked: { at: nowIso, by: "rig-test@rig.invalid" }, error: null, all: a2, filtered: a2, notamsAsOf: nowIso, flights: ["TST102"] },
   ] };
   const acks = [];
@@ -333,7 +334,8 @@ export async function listsStandIn(ctx) {
 /** Weather for both airports of a flight (the rig has none): invented, with a long raw line that has to wrap. The NOTAMs stay the rig's own. */
 export async function infoStandIn(ctx) {
   const wx = (cat) => ({ category: cat, observed: new Date(Date.now() - 20 * 60_000).toISOString(), windDegrees: 40, windSpeedKts: 12, windGustKts: 24, visibilityMeters: 4000, ceilingFeet: 700, temperatureC: 3, dewpointC: 1, qnhHpa: 1003,
-    rawText: "METAR XXXX 131950Z 04012G24KT 4000 -RADZ BR BKN007 OVC015 03/01 Q1003 TEMPO 2500 RA BKN005 RMK INVENTED FOR THE RIG WITH A LONG TAIL SO THE LINE WRAPS" });
+    rawText: "METAR XXXX 131950Z 04012G24KT 4000 -RADZ BR BKN007 OVC015 03/01 Q1003 TEMPO 2500 RA BKN005 RMK INVENTED FOR THE RIG WITH A LONG TAIL SO THE LINE WRAPS",
+    tafText: "TAF XXXX 131700Z 1318/1418 04012G24KT 4000 BR BKN007 TEMPO 1320/1402 1200 FZRA OVC002 BECMG 1406/1408 9999 SCT030CB RMK INVENTED FOR THE RIG" });
   await ctx.route(/\/digital-wall\/api\/flight-info/, async (route) => {
     try {
       const res = await route.fetch();
@@ -341,6 +343,21 @@ export async function infoStandIn(ctx) {
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, notams: { dep: null, arr: null }, ...body, weather: { dep: wx("IFR"), arr: wx("MVFR") } }) });
     } catch { return route.abort().catch(() => {}); }
   });
+}
+
+/** A flight's filtered service status (the shape of the wall's answer, shared/service-status.mjs): every state, permits
+ *  with and without a number, items that do not apply. Invented. */
+export const SERVICES = {
+  items: [
+    { key: "s1", label: "Landing permits", state: "confirmed", lines: [], permits: [{ kind: "landing", country: "United Arab Emirates", number: "LP/RIG/2026/04284", state: "confirmed", word: "Confirmed" }, { kind: "landing", country: "Afghanistan", number: "", state: "pending", word: "Requested" }] },
+    { key: "s2", label: "Handling ADES", where: "ADES", state: "confirmed", word: "Confirmed", lines: ["LOCAL SUPERVISOR (INVENTED) | TEL. +000000000000"] },
+    { key: "s3", label: "Crew transport", state: "in_process", word: "In process", lines: ["Invented transport to an invented hotel with a long name that has to wrap on a narrow phone"] },
+    { key: "s4", label: "Slot", state: "pending", word: "Pending", lines: [] },
+  ],
+  notApplicable: ["Fuel", "Catering", "Crew hotel"], counts: { confirmed: 2, pending: 1, inProcess: 1 },
+};
+export async function servicesStandIn(ctx, filtered = SERVICES) {
+  await ctx.route(/\/digital-wall\/api\/flight-services/, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, items: [], filtered, readAt: new Date().toISOString() }) }));
 }
 
 /** What a layer says, in one line. */

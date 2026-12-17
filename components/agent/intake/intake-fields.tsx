@@ -8,11 +8,14 @@ import { INTAKE, TONE, mono } from "../ui/tokens";
 import { Icon, hmZ } from "../ui/primitives";
 import { Tag, TextInput } from "./controls";
 import type { Field, FieldState, Leg } from "./api";
-import { COLHEAD, HATCH, fieldOf, fmtMin, hm, sourceLabel } from "./intake-shared";
+import { HATCH, fieldOf, fmtMin, hm, sourceLabel } from "./intake-shared";
 import { cw } from "@/lib/portal-tokens";
 
 export type Apply = (body: Record<string, unknown>) => Promise<boolean>;
-export const FGRID = "104px 184px minmax(0,1fr) minmax(0,1.15fr)";
+// Flight Intake v2 (2026-12-13): the design's four columns. FIELD 168 · VALUE 264 · THE REQUEST SAID · CHECK.
+export const FGRID = "168px 264px minmax(0,1fr) minmax(0,1.3fr)";
+/** What a field is called on the page (the design's words). The accessible name keeps the field's own label. */
+export const FIELD_WORD: Record<string, string> = { flightNumber: "Callsign", paxTotal: "Passengers" };
 
 type Look = { border: string; bg: string; rowBg: string; bar: string; tags: { l: string; fg: string; bg: string }[]; chip?: { text: string; color: string }; label?: string };
 const RED = { fg: cw.dangerText, bg: TONE.red.bg };
@@ -49,8 +52,8 @@ function defaultNote(f: Field): string | null {
 
 export function FieldHeader() {
   return (
-    <div aria-hidden style={{ display: "grid", gridTemplateColumns: FGRID, gap: 12, padding: "6px 18px", ...COLHEAD }}>
-      <span>Field</span><span>Value · editable</span><span>The source said</span><span>Checks</span>
+    <div aria-hidden style={{ display: "grid", gridTemplateColumns: FGRID, columnGap: 16, padding: "8px 16px", fontSize: 11, fontWeight: 600, letterSpacing: "0.08em", color: cw.textMuted, textTransform: "uppercase" }}>
+      <span>Field</span><span>Value</span><span>The request said</span><span>Check</span>
     </div>
   );
 }
@@ -67,10 +70,10 @@ export function FieldRow({ f, leg, editable, apply }: { f: Field; leg: Leg; edit
   const note = defaultNote(f);
   const inputStyle: CSSProperties = { border: lk.border, background: lk.bg };
   return (
-    <div className="cw-t-field" style={{ display: "grid", gridTemplateColumns: FGRID, gap: 12, padding: "7px 18px 7px 15px", borderTop: `1px solid ${cw.divider}`, borderLeft: `3px solid ${lk.bar}`, alignItems: "start", background: lk.rowBg }}>
-      <span style={{ fontSize: 12.5, color: lk.label ?? cw.textMuted, paddingTop: 8 }}>{f.label}{f.required && f.state === "not_given" ? <span style={{ color: cw.dangerText }}> *</span> : null}</span>
+    <div className="cw-t-field" data-field={f.key} data-state={f.state} style={{ display: "grid", gridTemplateColumns: FGRID, columnGap: 16, padding: "8px 16px 8px 13px", minHeight: 52, borderTop: `1px solid ${cw.divider}`, borderLeft: `3px solid ${lk.bar}`, alignItems: "start", background: lk.rowBg }}>
+      <span style={{ fontSize: 13, color: lk.label ?? cw.textBody, paddingTop: 9 }}>{FIELD_WORD[f.key] ?? f.label}{f.required && f.state === "not_given" ? <span style={{ color: cw.dangerText }}> *</span> : null}</span>
       <div style={{ position: "relative" }} onFocusCapture={() => setFocused(true)} onBlurCapture={() => setFocused(false)}>
-        <TextInput value={f.value} ariaLabel={`Leg ${leg.index + 1} ${f.label}`} readOnly={readOnly} monoText={monoText}
+        <TextInput value={f.value} ariaLabel={`Leg ${leg.index + 1} ${f.label}`} readOnly={readOnly} monoText={monoText} height={36}
           suffix={isTime ? (f.state === "tz_unknown" ? { text: "TZ ?", tone: "tz" } : { text: "UTC", tone: "utc" }) : undefined}
           style={inputStyle}
           onCommit={(v) => { const val = ["airport", "registration", "type", "flightNo"].includes(f.kind) ? v.toUpperCase() : v; void apply({ op: "field", leg: leg.index, key: f.key, value: val }); }} />
@@ -79,11 +82,11 @@ export function FieldRow({ f, leg, editable, apply }: { f: Field; leg: Leg; edit
         )}
         {lk.chip && !f.value && <span className="ag-sr-only" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>{lk.chip.text}</span>}
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 2, paddingTop: 5, minWidth: 0 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, paddingTop: 7, minWidth: 0 }}>
         {f.said && !f.saidSame && <span style={{ ...mono({ fontSize: 12 }), color: cw.text, background: cw.bgHover, borderRadius: 5, padding: "2px 6px", alignSelf: "flex-start", maxWidth: "100%", overflowWrap: "anywhere" }}>{f.said}</span>}
         <span style={{ fontSize: 11.5, color: cw.textMuted }}>{f.said && f.saidSame ? "Same as the value · " : ""}{sourceLabel(f.source, leg)}</span>
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 6, minWidth: 0 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 8, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
           {lk.tags.map((t) => <Tag key={t.l} tone={t}>{t.l}</Tag>)}
           {f.state === "edited" && f.edited ? (
@@ -96,6 +99,7 @@ export function FieldRow({ f, leg, editable, apply }: { f: Field; leg: Leg; edit
             <SmallButton busy={busy === "ack"} onClick={() => void act("ack", { op: "ack_refusal" })}>Resend unchanged</SmallButton>
           )}
         </div>
+        {f.state === "edited" && f.note && /from the file|back to the email/.test(f.note) && <span data-v2="value-source" style={{ fontSize: 12, lineHeight: 1.4, color: cw.textMuted }}>{/from the file/.test(f.note) ? "Taken from the file that is now the main source" : "Back to what the email says"}</span>}
         {f.state === "edited" && f.note && !/^was /.test(f.note) && <span style={{ fontSize: 12, lineHeight: 1.4, color: cw.textMuted }}>{f.note}</span>}
         {f.state === "conflict" && f.conflict && (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -132,9 +136,9 @@ export function SmallButton({ children, onClick, disabled, busy, tone = "neutral
 /** Extra values under ALSO IN THE REQUEST · NOT SENT TO LEON (read-only). */
 export function ExtraRow({ x, leg }: { x: Leg["extra"][number]; leg: Leg }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: FGRID, gap: 12, padding: "7px 18px 7px 15px", borderTop: `1px solid ${cw.divider}`, borderLeft: "3px solid transparent", alignItems: "start" }}>
-      <span style={{ fontSize: 12.5, color: cw.textMuted, paddingTop: 8 }}>{x.label}</span>
-      <TextInput value={x.value} readOnly monoText={false} ariaLabel={`Leg ${leg.index + 1} ${x.label} (not sent to Leon)`} onCommit={() => {}} style={{ background: cw.bgPage }} />
+    <div style={{ display: "grid", gridTemplateColumns: FGRID, columnGap: 16, padding: "8px 16px 8px 13px", minHeight: 52, borderTop: `1px solid ${cw.divider}`, borderLeft: "3px solid transparent", alignItems: "start" }}>
+      <span style={{ fontSize: 13, color: cw.textMuted, paddingTop: 9 }}>{x.label}</span>
+      <TextInput value={x.value} height={36} readOnly monoText={false} ariaLabel={`Leg ${leg.index + 1} ${x.label} (not sent to Leon)`} onCommit={() => {}} style={{ background: cw.bgPage }} />
       <div style={{ display: "flex", flexDirection: "column", gap: 2, paddingTop: 5, minWidth: 0 }}>
         {x.said && x.said !== x.value && <span style={{ ...mono({ fontSize: 12 }), background: cw.bgHover, borderRadius: 5, padding: "2px 6px", alignSelf: "flex-start", maxWidth: "100%", overflowWrap: "anywhere" }}>{x.said}</span>}
         <span style={{ fontSize: 11.5, color: cw.textMuted }}>{sourceLabel(x.source, leg)}</span>

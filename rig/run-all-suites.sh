@@ -67,6 +67,7 @@ for p in 5199 5198; do curl -s -m 60 -o /dev/null "http://127.0.0.1:$p/api/timel
 
 # ── code-only and local tests
 run no-real-passenger-data node rig/check-no-real-passenger-data.mjs
+run service-status-test node rig/service-status-test.mjs   # the one service-status filter (phone + client): hide list, six-digit request numbers, note prefixes, permits from Leon's fields (2026-12-13)
 run docs-check node --no-warnings rig/docs-check.mjs
 run utc-times node rig/check-utc-times.mjs
 run error-text node rig/check-error-text.mjs
@@ -94,6 +95,11 @@ run intake/test-fill-shape node rig/intake/test-fill-shape.mjs   # one extractio
 run intake/test-conflict-pair node rig/intake/test-conflict-pair.mjs   # a conflict always carries the two values to choose from (2026-11-07)
 run intake/test-checklist-side node rig/intake/test-checklist-side.mjs   # one checklist item every time: a plain pick follows the leg's airport (2026-11-08)
 run intake/test-leon-payload node rig/intake/test-leon-payload.mjs
+run intake/test-v2-leon node rig/intake/test-v2-leon.mjs   # Intake v2, the Leon side: suggestions, services/permits write + read-back, update of the same flight (2026-12-13)
+run intake/test-v2-update node --no-warnings rig/intake/test-v2-update.mjs   # Intake v2: the real update code against an invented Leon: crew, passengers, what is taken off and what stays (2026-12-16)
+run leon-sandbox-proof-rehearsal node scripts/leon-sandbox-proof.mjs --operator cwy-cwy --rehearse   # the sandbox proof's own steps, in memory: no network, no token
+run intake/test-v2-logic node rig/intake/test-v2-logic.mjs   # Intake v2, pure logic: files against the email, aircraft against Leon, people, trips (2026-12-16)
+run intake/test-trip-number node rig/intake/test-trip-number.mjs   # flights are named by Leon trip number; a failed read never shows the id
 run intake/test-timezones env ICU_TIMEZONE_FILES_DIR="$SCR/icu-tz" node rig/intake/test-timezones.mjs
 run intake/test-no-calendar-response node rig/intake/test-no-calendar-response.mjs
 run intake/test-retention $E rig/intake/test-retention.mjs
@@ -102,9 +108,13 @@ run intake/receiving-address $E rig/intake/receiving-address-check.mjs   # Recei
 run intake/silence $E rig/intake/silence-check.mjs   # the silence alarm, armed when intake goes live (2026-11-03)
 run email-status-check $E rig/email-status-check.mjs
 run wall/test-portal-folder node rig/wall/test-portal-folder.mjs
+run wx-keywords node rig/wx-keywords-test.mjs   # ops' keyword colours on METAR, TAF and NOTAM text: whole tokens, the gust, trigger words by category (2026-12-13)
+run wall/test-time-moves node rig/wall/test-time-moves.mjs   # a time moved in Leon: an earlier ETD shows, the window never drops a flight on an estimate, a window pull asks before it evicts (2026-12-13)
 run airport-sheets-check node rig/airport-sheets-check.mjs
 run manifest/test-generator node rig/manifest/test-generator.mjs
 run intake/settings-check $E rig/intake/settings-check.mjs
+run intake/v2-page $E rig/intake/v2-page-check.mjs   # the request page on a request it makes itself: no model key needed, mock Leon only (2026-12-16)
+run intake/v2-page-off bash rig/intake/v2-page-off.sh   # the same with INTAKE_V2_LEON_WRITES off, as production is: today's send, and the page says so
 run manifest/browser $E rig/manifest/browser.mjs
 
 # ── intake end to end. Every e2e truncates the intake tables. The sign-in agent (:5176) would take the look-up
@@ -158,6 +168,7 @@ run maintenance-logos node rig/maintenance-logos-check.mjs
 run airac-dates-check node rig/airac-dates-check.mjs
 run aip-refresh-check $E rig/aip-refresh-check.mjs
 run docs-shots-check node rig/docs-shots-check.mjs
+run wall/etd-move-check node rig/wall/etd-move-check.mjs   # the mock Leon moves a flight's time; the rig wall follows within one sync, earlier and later, nothing gone (2026-12-13)
 run wall/access-check $E rig/wall/access-check.mjs
 run wall/browser-access $E rig/wall/browser-access.mjs
 run wall/console-theme-check $E rig/wall/console-theme-check.mjs

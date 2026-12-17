@@ -9,6 +9,12 @@ import { buildApiUrl, fetchDisplayClocks, fetchNotamCheckToday, fetchTimelineAir
 import { subscribeWallStream } from '../../services/wallStream';
 import { errorText } from '../../services/errorText';
 import { PORTAL_PREFS, fetchMe, normalisePrefs, savePrefs } from '../../client/clientApi';
+import { keepSession, onForeground } from '../../services/session';
+
+/** The Flights list's spans (v4): today, the next seven days, everything the schedule holds. */
+export const LIST_SPANS = ['day', 'week', 'all'];
+/** How far the feed is asked for each span, in days after today (the timeline itself needs 3). */
+const DAYS_AHEAD = { day: 3, week: 7, all: 45 };
 
 const POLL_MS = 60_000;
 // the display's own fallback (components/Header.jsx FALLBACK_CLOCKS), repeated so the phone does not pull the header in
@@ -39,7 +45,8 @@ async function readClientPrefs() {
  * role: 'staff' | 'client' | null (not known yet: nothing is asked).
  * Returns the feed and everything around it. `denied` is 403 or 401 when the wall refused this person.
  */
-export function usePhoneData(role) {
+export function usePhoneData(role, span = 'day') {
+  const daysAhead = DAYS_AHEAD[span] || 3;
   const [aircraft, setAircraft] = useState([]);
   const [limitations, setLimitations] = useState([]);
   const [error, setError] = useState('');
@@ -69,7 +76,7 @@ export function usePhoneData(role) {
         setLastTry(Date.now());
         try {
           // a client asks for the flights only: the limitations list is ops' own and that read is not on their account
-          const result = await fetchTimelineAircraft({ refresh: false, limitations: role === 'staff' });
+          const result = await fetchTimelineAircraft({ refresh: false, limitations: role === 'staff', daysAhead });
           setAircraft(result.aircraft || []);
           setLimitations(role === 'staff' ? result.limitations || [] : []);
           setError('');
@@ -86,7 +93,7 @@ export function usePhoneData(role) {
     } finally {
       loadingRef.current = false;
     }
-  }, [role]);
+  }, [role, daysAhead]);
 
   const loadClocks = useCallback(() => {
     fetchDisplayClocks().then((p) => { if (Array.isArray(p?.clocks) && p.clocks.length > 0) setRoomClocks(p.clocks); }).catch(() => {});
@@ -123,7 +130,9 @@ export function usePhoneData(role) {
       if (!event?.section || event.section === 'clocks') loadClocks();
       if (role === 'staff' && (!event?.section || event.section === 'settings')) load();
     }));
-    return () => { clearInterval(id); unsubs.forEach((off) => off()); };
+    // back in the foreground (a locked phone stops the poll and the stream): the session first, then the flights
+    const offFront = onForeground((why) => { if (why !== 'timer') keepSession().then(() => load()); });
+    return () => { clearInterval(id); unsubs.forEach((off) => off()); offFront(); };
   }, [role, load, loadClocks, loadNotam, loadClientPrefs]);
 
   /**
@@ -235,4 +244,48 @@ export function useEvents(flights, notamState, { role, notify }) {
   const markAll = useCallback(() => setEvents((list) => list.map((e) => ({ ...e, read: true }))), []);
   const markOne = useCallback((key) => setEvents((list) => list.map((e) => (e.key === key ? { ...e, read: true } : e))), []);
   return { events: shown, unread: shown.filter((e) => !e.read).length, markAll, markOne };
+}
+
+// ── the phone settings that follow the account (the wall's /api/phone/prefs, 2026-12-13) ──
+const ACCOUNT_PATH = '/api/phone/prefs';
+const tidyAccount = (p) => ({
+  listSpan: LIST_SPANS.includes(p?.listSpan) ? p.listSpan : null,
+  recentAirports: Array.isArray(p?.recentAirports) ? p.recentAirports.map((x) => String(x || '').toUpperCase()).filter((x) => /^[A-Z0-9]{4}$/.test(x)).slice(0, 8) : [],
+});
+async function accountCall(method, prefs) {
+  const r = await fetch(buildApiUrl(ACCOUNT_PATH), { method, credentials: 'same-origin', cache: 'no-store', ...(prefs ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prefs }) } : null) });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || j?.ok === false) throw new Error('phone prefs');
+  return tidyAccount(j?.prefs);
+}
+/**
+ * What follows the person to another phone: the Flights list's span and the airports they looked up.
+ * { account, state: 'loading' | 'ok' | 'failed', saveAccount(patch) }. saveAccount shows the change at once, resolves
+ * when the server took it and REJECTS (putting the old value back) when it did not: nothing is shown as kept that
+ * was not. `fallback` is what this phone last knew (its own storage), used until the account answers.
+ */
+export function usePhoneAccount(role, fallback) {
+  const [account, setAccount] = useState(() => tidyAccount(fallback));
+  const [state, setState] = useState('loading');
+  const ref = useRef(account);
+  ref.current = account;
+  useEffect(() => {
+    if (!role) return undefined;
+    let stop = false;
+    accountCall('GET').then((p) => {
+      if (stop) return;
+      // an account that never chose keeps what this phone had; a chosen span always wins
+      setAccount((cur) => ({ listSpan: p.listSpan || cur.listSpan, recentAirports: p.recentAirports.length ? p.recentAirports : cur.recentAirports }));
+      setState('ok');
+    }).catch(() => { if (!stop) setState('failed'); });
+    return () => { stop = true; };
+  }, [role]);
+  const saveAccount = useCallback(async (patch) => {
+    const before = ref.current;
+    const next = tidyAccount({ ...before, ...patch });
+    setAccount(next);
+    try { const saved = await accountCall('PUT', patch); setAccount(saved); setState('ok'); return saved; }
+    catch (err) { setAccount(before); throw err; }
+  }, []);
+  return { account, state, saveAccount };
 }

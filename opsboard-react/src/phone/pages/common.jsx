@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { Icon } from '../icons';
 import { c, MONO, SAFE_TOP, SAFE_BOTTOM, tone, Btn, BrandFoot, Group, IconBtn, Logo, Page, Row, Segmented, Sheet, Switch } from '../kit';
 import { COMMON_PAGES } from './names';
+import { goSignIn, signInHref } from '../../services/session';
 import { CITY_CHOICES, MAX_CLOCKS, clock, clocksOf, codeFor, hmIn, offsetLabel } from './clocks';
 
 export { COMMON_PAGES };
@@ -44,7 +45,9 @@ function SetRow({ k, label, sub, note, noteKind, children }) {
 }
 
 // ───────────────────────────────────────────────────────────────────────────────────────────── Settings
-function SettingsPage({ ctx }) {
+function SettingsPage({ ctx, toAccount = false }) {
+  // "#account" (an old link, the client desk's phone link) opens Settings at its Account section
+  useEffect(() => { if (toAccount) document.getElementById('cw3-account')?.scrollIntoView({ block: 'start' }); }, [toAccount]);
   const client = isClient(ctx);
   const prefs = ctx.prefs || {};
   const notify = { delays: true, movements: true, services: true, ...(prefs.notify || {}) };
@@ -75,10 +78,10 @@ function SettingsPage({ ctx }) {
   const shown = clocksOf(prefs, ctx.roomClocks).length;
   const range = ['6H', '12H', 'DAY'].includes(prefs.range) ? prefs.range : '12H';
   const theme = ['dark', 'light', 'system'].includes(ctx.theme) ? ctx.theme : 'system';
-  const title = client ? 'Settings' : 'Phone settings';
+  const title = 'Settings';
 
   return (
-    <Page name="settings" title={title} back={client ? 'Back' : 'More'} onBack={ctx.back}>
+    <Page name="settings" title={title} back="Wall" onBack={ctx.back} data-settings-at={toAccount ? 'account' : undefined}>
       <Group label="Opening">
         <SetRow k="start" label="Start page" sub={client ? 'What opens after you sign in.' : 'What this phone opens first.'} note={said.start?.words} noteKind={said.start?.kind}>
           <Segmented label="Start page" options={START_OPTIONS} value={start} onChange={pickStart} style={{ flex: 'none', width: 196, opacity: startBusy ? 0.6 : 1 }} data-settings-control="start" aria-busy={startBusy || undefined} />
@@ -111,6 +114,8 @@ function SettingsPage({ ctx }) {
           </SetRow>
         )}
       </Group>
+      <AccountSection ctx={ctx} />
+      <BrandFoot line={footLine(ctx)} />
       <div style={{ height: `calc(24px + ${SAFE_BOTTOM})` }} />
     </Page>
   );
@@ -278,7 +283,11 @@ function PasswordSheet({ ctx, onClose }) {
   );
 }
 
-function AccountPage({ ctx }) {
+/**
+ * Account, as a section of Settings (v4, 2026-12-13: the rail has ONE Settings entry and Account is inside it): who is
+ * signed in, organisation and access, a client's operators and what is shared with them, the password, sign out.
+ */
+function AccountSection({ ctx }) {
   const client = isClient(ctx);
   const me = ctx.me || {};
   const [pw, setPw] = useState(false);
@@ -299,13 +308,17 @@ function AccountPage({ ctx }) {
 
   return (
     <>
-      <Page name="account" title="Account" back="Back" onBack={ctx.back} data-account={client ? 'client' : 'staff'}>
-        <Group label="You">
+      <div data-account={client ? 'client' : 'staff'} id="cw3-account">
+        <Group label="Account">
           {(name || email) ? <Row icon="circle-user" label={name || email} sub={name ? email : ''} data-account-you="" /> : null}
           {client && first(me.company) ? <Row label="Organisation" value={first(me.company)} data-account-company="" /> : null}
           {client ? <Row label="Access" value="Client · view only" data-account-access="" />
             : role ? <Row label="Access" value={`Staff · ${role.replace(/[_-]+/g, ' ')}`} data-account-access="" /> : <Row label="Access" value="Staff" data-account-access="" />}
+          {client ? <Row icon="key-round" label="Change password" chevron onClick={() => setPw(true)} data-account-password="" />
+            : <Row icon="key-round" label="Change password" sub="In the portal, with your name." href="/m/profile" external data-account-profile="" />}
+          <Row icon="log-out" label={leaving ? 'Signing out…' : 'Sign out'} chevron onClick={signOut} data-signout="" />
         </Group>
+        {said ? <div style={{ padding: '12px 16px' }}><Note words={said} kind="bad" data-account-note="" /></div> : null}
         {client ? (
           <>
             <Group label="Operators you can see" count={grants.length || ''}>
@@ -324,15 +337,7 @@ function AccountPage({ ctx }) {
             </Group>
           </>
         ) : null}
-        <Group label="">
-          {client ? <Row icon="key-round" label="Change password" chevron onClick={() => setPw(true)} data-account-password="" />
-            : <Row icon="circle-user" label="Profile" sub="Your name and password, in the portal." href="/m/profile" external data-account-profile="" />}
-          <Row icon="log-out" label={leaving ? 'Signing out…' : 'Sign out'} chevron onClick={signOut} data-signout="" />
-        </Group>
-        {said ? <div style={{ padding: '12px 16px' }}><Note words={said} kind="bad" data-account-note="" /></div> : null}
-        <BrandFoot line={footLine(ctx)} />
-        <div style={{ height: SAFE_BOTTOM }} />
-      </Page>
+      </div>
       {pw && client ? <PasswordSheet ctx={ctx} onClose={() => setPw(false)} /> : null}
     </>
   );
@@ -343,7 +348,7 @@ export function CommonPage({ name, ctx }) {
   if (!ctx) return null;
   if (name === 'settings') return <SettingsPage ctx={ctx} />;
   if (name === 'clocks') return <ClocksPage ctx={ctx} />;
-  if (name === 'account') return <AccountPage ctx={ctx} />;
+  if (name === 'account') return <SettingsPage ctx={ctx} toAccount />;
   return null;
 }
 
@@ -409,6 +414,9 @@ const STATUS = {
   403: { icon: 'ban', code: '403 · NO ACCESS', title: 'Your account can’t open this flight', body: 'It belongs to an operator you haven’t been granted. Ask Clearway ops if you think you should see it.', btn: 'Back to timeline', href: HOME },
   404: { icon: 'search-x', code: '404 · NOT FOUND', title: 'There’s nothing at this address', body: 'The flight may have been removed from the schedule, or the link was copied incompletely.', btn: 'Back to timeline', href: HOME },
   expired: { icon: 'link-2-off', code: 'LINK EXPIRED', title: 'This invitation link has expired', body: 'Links work for 7 days and can be used once. Ask the person who invited you to send a new one.', btn: 'Go to sign in', href: '/login' },
+  // v4: the session ended while the app was open (a locked phone). One button, straight to the sign-in page, which
+  // comes back to this very page (services/session.js).
+  signedOut: { icon: 'lock', code: 'SESSION ENDED', title: 'You were signed out', body: 'The phone was locked for a while, so the session ended. Sign in and you come back to this page. Your settings and filters are kept.', btn: 'Sign in', href: '' },
   maintenance: { icon: 'wrench', code: 'MAINTENANCE', title: 'Clearway is down for maintenance', body: 'We are working on the service. Flight data is safe.', btn: '', href: '' },
 };
 
@@ -429,6 +437,7 @@ export function StatusScreen({ kind, ctx, info }) {
   else if (k === '404') meta = first(i.path) || (typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '');
   else if (k === 'expired') meta = [i.sent ? `Sent ${i.sent}` : '', i.expired ? `expired ${i.expired}` : ''].filter(Boolean).join(' · ');
   else if (k === 'maintenance') meta = i.expectedBack ? `Expected back: ${i.expectedBack}` : '';
+  else if (k === 'signedOut') meta = i.lastActive ? `Last active ${i.lastActive}` : '';
   const body = k === 'maintenance' && first(i.note) ? first(i.note) : s.body;
   return (
     <div data-status-screen={k} data-status-asked={asked} role="main" style={{ position: 'absolute', inset: 0, zIndex: 40, display: 'flex', flexDirection: 'column', background: c('bg'), color: c('t1'), paddingTop: SAFE_TOP, minHeight: 0 }}>
@@ -439,7 +448,9 @@ export function StatusScreen({ kind, ctx, info }) {
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, lineHeight: 1.25, color: c('t1') }}>{s.title}</h1>
         <div style={{ fontSize: 16, lineHeight: 1.5, color: c('t2') }}>{body}</div>
         {meta ? <div data-status-meta="" style={{ ...MONO, fontSize: 13, lineHeight: 1.5, color: c('t3'), overflowWrap: 'anywhere', maxWidth: '100%' }}>{meta}</div> : null}
-        {s.btn ? <Btn href={s.href} block={false} data-status-action="" style={{ marginTop: 12, padding: '0 24px' }}>{s.btn}</Btn> : null}
+        {s.btn ? (k === 'signedOut'
+          ? <Btn href={signInHref()} onClick={(e) => { e?.preventDefault?.(); goSignIn(); }} block={false} data-status-action="" data-sign-in="" style={{ marginTop: 12, padding: '0 24px' }}>{s.btn}</Btn>
+          : <Btn href={s.href} block={false} data-status-action="" style={{ marginTop: 12, padding: '0 24px' }}>{s.btn}</Btn>) : null}
       </div>
       <div data-status-foot="" style={{ flex: 'none', padding: `14px 24px calc(14px + ${SAFE_BOTTOM})`, borderTop: `1px solid ${c('l1')}`, fontSize: 13, color: c('t3'), overflowWrap: 'anywhere' }}>{footLine(ctx)}</div>
     </div>

@@ -39,14 +39,14 @@ const ck = (s) => `sb-${new URL(SB).hostname.split(".")[0]}-auth-token=base64-${
 // went on 2026-11-10.
 {
   const RETIRED_2026_11_15 = ["service_status", "notam_check_status", "limitations", "important", "caa"];
-  ok(SWITCH_KEYS.join(",") === "flight_board,weather,notams,radar", "switches: the four that exist are Flight board, Weather, NOTAM information, Flight radar", SWITCH_KEYS.join(","));
+  ok(SWITCH_KEYS.join(",") === "flight_board,weather,notams,radar,services" && !STARTING_SWITCHES.includes("services"), "switches: the five that exist are Flight board, Weather, NOTAM information, Flight radar, Service status (off for a new client)", SWITCH_KEYS.join(","));
   ok(RETIRED_SWITCH_KEYS.length === 7 && [...RETIRED_2026_11_15, "documents", "airport_search"].every((k) => RETIRED_SWITCH_KEYS.includes(k)), "switches: seven are retired (five on 2026-11-15, two on 2026-11-10)", RETIRED_SWITCH_KEYS.join(","));
   for (const k of RETIRED_2026_11_15) {
     const alone = normaliseSwitches([k]), withOthers = normaliseSwitches(["flight_board", "weather", k]);
     ok(alone.length === 0 && withOthers.join(",") === "flight_board,weather", `switches: normaliseSwitches drops ${k} (alone → nothing; beside real ones → only the real ones)`, `[${alone.join(",")}] [${withOthers.join(",")}]`);
   }
   const everything = normaliseSwitches(SWITCHES.map((x) => x.key));
-  ok(everything.join(",") === SWITCH_KEYS.join(","), "switches: every key ever known, saved together → the four that exist", everything.join(","));
+  ok(everything.join(",") === SWITCH_KEYS.join(","), "switches: every key ever known, saved together → the five that exist", everything.join(","));
   ok(STARTING_SWITCHES.every((k) => SWITCH_KEYS.includes(k)) && REQUIRED_SWITCHES.join(",") === "flight_board", "switches: a new client's starting set and the required switch name no retired one", `starting ${STARTING_SWITCHES.join(",")} · required ${REQUIRED_SWITCHES.join(",")}`);
 }
 

@@ -102,6 +102,10 @@ function ProgressCard({ done, total, legend }) {
   );
 }
 
+const FOOT_BTN = { height: 36, padding: '0 12px', borderRadius: 8, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' };
+// "RT" of "Rig Tester" or of an address's name part: the header mark's short form of who checked
+const initialsOf = (by) => String(by || '').split('@')[0].split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+
 function AirportCard({ airport, groups, expanded, onToggleAll, onAck, ackBusy, onResync, resyncBusy }) {
   const checked = Boolean(airport.checked);
   const noneFlagged = airport.filtered.length === 0;
@@ -112,6 +116,10 @@ function AirportCard({ airport, groups, expanded, onToggleAll, onAck, ackBusy, o
   const clearFresh = ageH !== null && ageH <= 12;
   const fetchedWhen = ageH === null ? null : ageH < 1 ? `at ${new Date(asOfMs).toISOString().slice(11, 16)}Z` : `${Math.round(ageH)} h ago`;
   const visible = expanded ? airport.all : airport.filtered;
+  // what ends at the footer, so it is clear nothing is left below: every NOTAM, or the flagged ones of all
+  const footLine = airport.all.length === 0 ? `End of ${airport.icao}`
+    : expanded ? `End of ${airport.icao} · ${airport.all.length} of ${airport.all.length} NOTAMs`
+      : `End of ${airport.icao} · ${airport.filtered.length} flagged of ${airport.all.length} NOTAMs`;
   const c = checked
     ? { border: t.greenBorder, headBg: t.greenTint, headBorder: t.greenBorder, iconBg: t.greenTint, iconColor: t.greenDeep }
     : noneFlagged
@@ -144,21 +152,13 @@ function AirportCard({ airport, groups, expanded, onToggleAll, onAck, ackBusy, o
           <Icon name={airport.error ? 'wifi-off' : noneFlagged ? 'check' : 'flag'} size={14} />
           {airport.error ? 'Fetch failed' : noneFlagged ? (clearFresh ? `All clear · data ${asOfLabel}` : `No flags · ${asOfLabel ? `data ${asOfLabel}` : 'data age unknown'}`) : `${airport.filtered.length} flagged`}
         </span>
-        {checked ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ textAlign: 'right', lineHeight: 1.25 }}>
-              <div style={{ fontSize: 12.5, fontWeight: 700, color: t.greenDeep, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Icon name="check-check" size={15} />CHECKED
-              </div>
-              <div style={{ fontSize: 11.5, color: t.faint }}>{airport.checked.by} · {zTime(airport.checked.at)}</div>
-            </div>
-            <Button variant="soft" size="sm" spin={ackBusy} action="wall.notam.ack" onClick={onAck}>Undo</Button>
-          </div>
-        ) : (
-          <Button variant="primary" size="sm" icon="check" spin={ackBusy} disabled={Boolean(airport.error) || (ageH !== null && ageH > 6)} title={ageH !== null && ageH > 6 ? 'Fetch the NOTAMs again first: these are more than six hours old.' : undefined} style={{ fontWeight: 700 }} action="wall.notam.ack" onClick={onAck}>
-            Mark checked
-          </Button>
-        )}
+        {/* The header keeps only a small mark (design "Ops Changes Dec", 01): amber "Not checked", green "Checked · DS 14:21Z".
+            "Mark checked" and Undo stand in the footer under the airport's last NOTAM since 2026-12-14 (ops, Bug Report 9):
+            the person reads the list first, then marks it. The marking itself is unchanged. */}
+        <span data-airport-mark={checked ? 'checked' : 'not-checked'} title={checked ? `Checked by ${airport.checked.by}` : undefined} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, color: checked ? t.greenDeep : t.amber, whiteSpace: 'nowrap' }}>
+          <Icon name={checked ? 'circle-check' : 'circle-dashed'} size={16} />
+          {checked ? `Checked · ${initialsOf(airport.checked.by)} ${zTime(airport.checked.at)}` : 'Not checked'}
+        </span>
       </div>
       <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 9 }}>
         {airport.error && (
@@ -205,6 +205,20 @@ function AirportCard({ airport, groups, expanded, onToggleAll, onAck, ackBusy, o
           {expanded ? 'Show flagged only' : `Show all NOTAMs (${airport.all.length})`}
           <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={15} />
         </button>
+      </div>
+      {/* the footer, after the airport's last NOTAM (design "Ops Changes Dec", 01): what ends here, and the one button */}
+      <div data-airport-foot={airport.icao} style={{ padding: '12px 16px', borderTop: `1px solid ${t.border}`, background: t.subtle, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <span data-foot-line="" style={{ flex: 1, minWidth: 160, display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: checked ? 600 : 400, color: checked ? t.greenDeep : t.muted }}>
+          {checked && <Icon name="circle-check" size={16} />}
+          {checked ? `Checked by ${airport.checked.by} at ${zTime(airport.checked.at)}` : footLine}
+        </span>
+        {checked ? (
+          <Button variant="secondary" size="sm" spin={ackBusy} action="wall.notam.ack" onClick={onAck} style={FOOT_BTN} data-undo-checked="">Undo</Button>
+        ) : (
+          <Button variant="primary" size="sm" spin={ackBusy} disabled={Boolean(airport.error) || (ageH !== null && ageH > 6)} title={ageH !== null && ageH > 6 ? 'Fetch the NOTAMs again first: these are more than six hours old.' : undefined} style={FOOT_BTN} action="wall.notam.ack" onClick={onAck} data-mark-checked="">
+            Mark {airport.icao} checked<span aria-hidden style={{ fontFamily: t.mono, fontSize: 11, fontWeight: 500, opacity: 0.8 }}>M</span>
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -569,6 +583,25 @@ export default function NotamCheckPage({ navigate }) {
       setResyncBusy('');
     }
   }
+
+  // M marks the airport in view (design "Ops Changes Dec", 01): the first footer on screen whose Mark button is live.
+  // It presses that button, so the button's own rules (permission, old data, a fetch that failed) decide.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'm' && e.key !== 'M') return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      const el = e.target;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      const btn = [...document.querySelectorAll('[data-airport-foot] [data-mark-checked]')].find((b) => {
+        if (b.disabled) return false;
+        const r = b.getBoundingClientRect();
+        return r.bottom > 0 && r.top < window.innerHeight;
+      });
+      if (btn) { e.preventDefault(); btn.click(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   async function ack(icao) {
     setAckBusy(icao);

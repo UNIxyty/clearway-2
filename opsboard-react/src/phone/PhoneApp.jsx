@@ -9,14 +9,15 @@ import { useAuth } from '../AuthGate';
 import ErrorBoundary from '../components/ErrorBoundary';
 import useConnection from '../components/mobile/useConnection';
 import { applyHidden, emptyFleetWords, matchesQuery } from '../client/clientApi';
+import { goSignIn } from '../services/session';
 import { Btn, Msg, SAFE_TOP, c } from './kit';
 import { CommonPage, Onboarding, StatusScreen } from './pages/common';
 import { COMMON_PAGES, STAFF_PAGES } from './pages/names';
 import { clocksOf } from './pages/clocks';
 import FlightView from './core/Flight';
-import { Banner, BottomBar, FlightsList, Header, Rail, TimelineView, groupDays } from './core/Timeline';
+import { Banner, BottomBar, FlightsList, Header, Rail, TimelineView, groupDays, spanWords } from './core/Timeline';
 import { FilterSheet, MenuSheet, NotifSheet } from './core/sheets';
-import { useEvents, useMinute, usePhoneData, useWakeLock } from './core/data';
+import { LIST_SPANS, useEvents, useMinute, usePhoneAccount, usePhoneData, useWakeLock } from './core/data';
 import { RANGES, RANGE_KEYS, phoneFlight } from './core/model';
 import { usePhonePrefs } from './core/prefs';
 import { usePhoneTheme } from './core/theme';
@@ -25,6 +26,8 @@ import { H, MIN, flatten, hm, hms, utcDay } from './core/util';
 // staff only: each is fetched the first time a staff session draws it, never by a client session
 const StaffPage = lazy(() => import('./pages/staff.jsx'));
 const StaffFlight = lazy(() => import('./core/staffFlight.jsx'));
+// Airport info (staff): any airport by ICAO, IATA or name. Its own small file, asked for when the page is opened.
+const AirportsPage = lazy(() => import('./pages/airports.jsx'));
 
 const bad = (text) => <span style={{ color: c('bad') }}>{text}</span>;
 const winOf = (range, nowMs) => { const r = RANGES[range] || RANGES['6H']; return { start: nowMs - r.before * H, end: nowMs + r.after * H, step: r.step, rel: r.rel }; };
@@ -45,6 +48,7 @@ function dropParam(name) {
 }
 
 // a page opened from the address alone still has its way back: "#operators" opens over More, "#clocks" over Settings
+// (v4: Account is a section of Settings; "#account" opens Settings at that section)
 const PARENT = { operators: 'more', aircraft: 'more', caa: 'more', reports: 'more', 'wall-settings': 'more', 'service-status': 'more', clocks: 'settings' };
 
 /**
@@ -58,7 +62,7 @@ function usePages(role) {
     if (!valid(name)) return [];
     const out = [name];
     for (let cur = name; ;) {
-      const up = PARENT[cur] || (role === 'staff' && cur === 'settings' ? 'more' : '');
+      const up = PARENT[cur] || '';
       if (!up || !valid(up) || out.includes(up)) break;
       out.unshift(up); cur = up;
     }
@@ -124,7 +128,7 @@ function Shell({ theme, role, view, children }) {
 }
 
 export default function PhoneApp() {
-  const { user: signedIn, booting } = useAuth();
+  const { user: signedIn, booting, signedOut } = useAuth();
   const themeApi = usePhoneTheme();
   // Who this is decides what is asked for and which code is fetched, so it is never guessed: no answer from the
   // sign-in check means no role, no data and no staff code. Once the check has named the person, a later check that
@@ -146,15 +150,25 @@ export default function PhoneApp() {
       </Shell>
     );
   }
-  return <Phone key={role} role={role} user={user} themeApi={themeApi} />;
+  return <Phone key={role} role={role} user={user} themeApi={themeApi} signedOut={Boolean(signedOut)} />;
 }
 
 // ───────────────────────────────────────────────────────────────────────────────────────────── the app
-function Phone({ role, user, themeApi }) {
+function Phone({ role, user, themeApi, signedOut }) {
   const staff = role === 'staff';
   const who = user?.email || user?.id || 'anyone';
   const [prefs, setPrefs] = usePhonePrefs(who);
-  const data = usePhoneData(role);
+  // what follows the account to another phone: the Flights list's span (Day · Week · All) and the airports looked up
+  const { account, saveAccount } = usePhoneAccount(role, { listSpan: prefs.listSpan, recentAirports: prefs.recentAirports });
+  const span = LIST_SPANS.includes(account.listSpan) ? account.listSpan : 'day';
+  const [spanNote, setSpanNote] = useState('');
+  const pickSpan = useCallback((v) => {
+    if (!LIST_SPANS.includes(v)) return;
+    setSpanNote('');
+    setPrefs({ listSpan: v }).catch(() => {});   // this phone's own copy, for the first paint next time
+    saveAccount({ listSpan: v }).catch(() => setSpanNote('That choice could not be saved on your account. It is back as it was.'));
+  }, [saveAccount, setPrefs]);
+  const data = usePhoneData(role, span);
   const { aircraft, limitations, error, loadedOnce, dataUpdatedAt, lastTry, denied, roomClocks, notamState, setNotamState, reload, me: portalMe, clientPrefs, clientPrefsState, saveClientPrefs } = data;
   const conn = useConnection(dataUpdatedAt);
   const nowMs = useMinute();
@@ -202,7 +216,7 @@ function Phone({ role, user, themeApi }) {
 
   const [query, setQuery] = useState('');
   const listed = useMemo(() => (query.trim() ? shown.filter((p) => matchesQuery(p.raw, query)) : shown), [shown, query]);
-  const days = useMemo(() => groupDays(listed, nowMs), [listed, nowMs]);
+  const days = useMemo(() => groupDays(listed, nowMs, span), [listed, nowMs, span]);
   const total = days.reduce((n, d) => n + d.flights.length, 0);
 
   // each view keeps its own scroll place while the other is in front
@@ -312,8 +326,8 @@ function Phone({ role, user, themeApi }) {
   const ctx = useMemo(() => ({
     role, me, theme: themeApi.theme, setTheme: themeApi.setTheme, resolvedTheme: themeApi.resolved, prefs, setPrefs, roomClocks, aircraft,
     flights: scopeFlights, limitations, notamState, stale, loadedOnce, error, reload, supportEmail, go, back: pages.back, openFlight,
-    clientPrefs, saveClientPrefs, unread, events, signOut,
-  }), [role, me, themeApi.theme, themeApi.setTheme, themeApi.resolved, prefs, setPrefs, roomClocks, aircraft, scopeFlights, limitations, notamState, stale, loadedOnce, error, reload, supportEmail, go, pages.back, openFlight, clientPrefs, saveClientPrefs, unread, events, signOut]);
+    clientPrefs, saveClientPrefs, unread, events, signOut, account, saveAccount,
+  }), [account, saveAccount, role, me, themeApi.theme, themeApi.setTheme, themeApi.resolved, prefs, setPrefs, roomClocks, aircraft, scopeFlights, limitations, notamState, stale, loadedOnce, error, reload, supportEmail, go, pages.back, openFlight, clientPrefs, saveClientPrefs, unread, events, signOut]);
 
   // the wall said this person may not read it: the one screen for that, nothing else
   if (denied === 403) {
@@ -341,21 +355,24 @@ function Phone({ role, user, themeApi }) {
   }
   let listEmpty = null;
   if (state === 'ok' && total === 0) {
-    const anyUnsearched = query.trim() ? groupDays(shown, nowMs).length > 0 : false;
-    if (anyUnsearched) listEmpty = <Msg data-empty="search" title={`No flights match “${query.trim()}”`} body="Search looks at callsign, registration and both airports, across today and tomorrow." action="Clear search" onAction={() => setQuery('')} />;
+    const anyUnsearched = query.trim() ? groupDays(shown, nowMs, span).length > 0 : false;
+    const wider = span === 'day' ? { action: 'Show the week', onAction: () => pickSpan('week') } : span === 'week' ? { action: 'Show all', onAction: () => pickSpan('all') } : { action: 'Open timeline', onAction: () => switchView('timeline') };
+    if (anyUnsearched) listEmpty = <Msg data-empty="search" title={`No flights match “${query.trim()}”`} body={`Search looks at callsign, registration and both airports, among the flights ${spanWords(span)}.`} action="Clear search" onAction={() => setQuery('')} />;
     else if (noFleet) listEmpty = <Msg data-empty={noFleet.kind} title={noFleet.title} body={noFleet.line} />;
-    else if (hiddenCount > 0) listEmpty = <Msg data-empty="filtered" title="No flights today or tomorrow" body={`${plural(hiddenCount, 'aircraft is', 'aircraft are')} hidden by the filter.`} action="Show all aircraft" onAction={showAll} />;
-    else listEmpty = <Msg data-empty="days" title="No flights today or tomorrow" body={staff ? 'Nothing is scheduled.' : 'Nothing is scheduled for your operators.'} action="Open timeline" onAction={() => switchView('timeline')} />;
+    else if (hiddenCount > 0) listEmpty = <Msg data-empty="filtered" title={`No flights ${spanWords(span)}`} body={`${plural(hiddenCount, 'aircraft is', 'aircraft are')} hidden by the filter.`} action="Show all aircraft" onAction={showAll} />;
+    else listEmpty = <Msg data-empty="days" title={`No flights ${spanWords(span)}`} body={staff ? 'Nothing is scheduled.' : 'Nothing is scheduled for your operators.'} action={wider.action} onAction={wider.onAction} />;
   }
 
   // ── rail, menu, notifications
   const rail = [
     { key: 'timeline', icon: 'align-left', label: 'Timeline', active: view === 'timeline', onClick: () => switchView('timeline') },
     { key: 'flights', icon: 'list', label: 'Flights', active: view === 'flights', onClick: () => switchView('flights') },
+    // v4: ONE Settings entry, with Account inside it. Airport info (any airport's weather and NOTAMs) is staff's: a
+    // client's account reads weather and NOTAMs for the airports of their own flights only, on the flight.
     ...(staff
-      ? [{ key: 'menu', icon: 'menu', label: 'NOTAM check, Limits, Important, More', active: false, onClick: () => setSheet('menu') }]
-      : [{ key: 'settings', icon: 'settings', label: 'Settings', active: false, onClick: () => go('settings') },
-        { key: 'account', icon: 'circle-user', label: 'Account', active: false, onClick: () => go('account') }]),
+      ? [{ key: 'airports', icon: 'tower-control', label: 'Airport info', active: false, onClick: () => go('airports') },
+        { key: 'menu', icon: 'menu', label: 'NOTAM check, Limits, Important, More, Settings', active: false, onClick: () => setSheet('menu') }]
+      : [{ key: 'settings', icon: 'settings', label: 'Settings', active: false, onClick: () => go('settings') }]),
   ];
   const pad = rail.length * 48 + 24;   // room under the timeline's last lane, where the rail floats (the Flights list stands beside the rail instead)
   let menuRows = [];
@@ -368,8 +385,7 @@ function Phone({ role, user, themeApi }) {
       { key: 'limits', icon: 'triangle-alert', label: 'Limits', value: limitations.length ? `${limitations.length} active` : null },
       { key: 'important', icon: 'info', label: 'Important', value: review > 0 ? (review === 1 ? '1 needs review' : `${review} need review`) : null, warn: review > 0 },
       { key: 'more', icon: 'menu', label: 'More' },
-      { key: 'settings', icon: 'settings', label: 'Phone settings' },
-      { key: 'account', icon: 'circle-user', label: 'Account' },
+      { key: 'settings', icon: 'settings', label: 'Settings' },
     ];
   }
   const pickEvent = (e) => {
@@ -377,7 +393,13 @@ function Phone({ role, user, themeApi }) {
     if (e.id) openFlight(e.id);
     else if (e.kind === 'NTM' && staff) goPage('notam');
   };
-  const signIn = () => { window.location.assign(`/login?next=${encodeURIComponent(`${window.location.pathname}${window.location.search}${window.location.hash}`)}`); };
+  // ── signed out (v4): the session ended while the app was open (a locked phone). The status screen says so, with
+  // one button straight to the sign-in page, which comes back to this very page. Nothing has to be pressed when only
+  // the token had run out: back in the foreground the session is renewed (services/session.js) and the screen goes.
+  const out = signedOut || denied === 401;
+  const lastLive = useRef(0);
+  if (!out && dataUpdatedAt) lastLive.current = dataUpdatedAt;
+  const signIn = goSignIn;
 
   // a client's first run: where the app opens. Only when the saved answer was READ and is empty.
   const onboarding = !staff && clientPrefsState === 'ok' && clientPrefs && clientPrefs.start === null;
@@ -386,7 +408,7 @@ function Phone({ role, user, themeApi }) {
   return (
     <Shell theme={themeApi.resolved} role={role} view={view}>
       <Header live={live} staleMin={staleMin} clocks={clocksOf(prefs, roomClocks)} clocksOn={prefs.clocksOn} nowMs={nowMs} />
-      {denied === 401 ? <Banner data-signed-out="" tone="warn" words="Your sign-in has ended." action="Sign in" onAction={signIn} /> : null}
+      {out ? <Banner data-signed-out="" tone="warn" words="Your sign-in has ended." action="Sign in" onAction={signIn} /> : null}
       {stale ? (
         <Banner data-stale-banner="" tone="warn" action="Try again" onAction={reload}
           words={staleSince ? `Not live. Last update ${hm(staleSince)}Z, ${staleMin} min ago.` : 'Not live. This list may be old.'} />
@@ -401,7 +423,8 @@ function Phone({ role, user, themeApi }) {
           </ErrorBoundary>
         ) : (
           <ErrorBoundary key="list" where="phone/list" fallback={(retry) => <Failed title="Couldn’t show the flights list" onRetry={retry} leave="Open timeline" onLeave={() => switchView('timeline')} />}>
-            <FlightsList days={days} total={total} nowMs={nowMs} state={state} empty={listEmpty} failed={failedMsg} onOpen={openFlight} dim={stale} query={query} setQuery={setQuery} scrollRef={listScroll} />
+            <FlightsList days={days} total={total} nowMs={nowMs} state={state} empty={listEmpty} failed={failedMsg} onOpen={openFlight} dim={stale} query={query} setQuery={setQuery} scrollRef={listScroll}
+              span={span} onSpan={pickSpan} spanNote={spanNote} />
           </ErrorBoundary>
         )}
         <Rail items={rail} />
@@ -423,7 +446,8 @@ function Phone({ role, user, themeApi }) {
 
       {pages.stack.map((name, i) => (
         <ErrorBoundary key={`${i}:${name}`} where={`phone/outer/${name}`} resetKey={name} fallback={(retry) => <Failed z={25} title="Couldn’t show this page" onRetry={retry} leave="Back" onLeave={pages.back} />}>
-          {staff && STAFF_PAGES.includes(name)
+          {staff && name === 'airports' ? <Suspense fallback={<PageWait />}><AirportsPage ctx={ctx} /></Suspense>
+            : staff && STAFF_PAGES.includes(name)
             ? <Suspense fallback={<PageWait />}><StaffPage name={name} ctx={ctx} /></Suspense>
             : COMMON_PAGES.includes(name) ? <CommonPage name={name} ctx={ctx} /> : null}
         </ErrorBoundary>
@@ -436,6 +460,8 @@ function Phone({ role, user, themeApi }) {
       ) : null}
 
       {sheet === 'notif' ? <NotifSheet z={35} events={events} nowMs={nowMs} onPick={pickEvent} onMarkAll={markAll} onClose={closeSheet} role={role} /> : null}
+
+      {out ? <StatusScreen kind="signedOut" ctx={ctx} info={{ lastActive: lastLive.current ? `${hm(lastLive.current)}Z` : '' }} /> : null}
     </Shell>
   );
 }

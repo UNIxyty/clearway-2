@@ -130,7 +130,9 @@ export function Row({ icon, tag, label, sub, value, valueTone, chevron = false, 
  * Bottom sheet over the page: scrim, 14 px top corners, grabber, title 16/600 + sub 13, Close, scrolling body, optional
  * foot. Closes by Close, by a tap on the scrim, by Escape. `height` like '62%' fixes it; otherwise it grows to 80%.
  */
-export function Sheet({ title, sub, action, onAction, onClose, children, foot, height, titleMono = false, z = 10, name, ...rest }) {
+// `top`: a fixed part between the head and the scrolling body (the Airport sheet's AIP row); the head's line then
+// sits under it.
+export function Sheet({ title, sub, action, onAction, onClose, children, foot, height, titleMono = false, z = 10, name, top = null, ...rest }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
     window.addEventListener('keydown', onKey);
@@ -142,7 +144,7 @@ export function Sheet({ title, sub, action, onAction, onClose, children, foot, h
       <div role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : name}
         style={{ position: 'relative', zIndex: 1, height, maxHeight: height ? undefined : '80%', display: 'flex', flexDirection: 'column', background: c('bg'), borderTop: `1px solid ${c('l2')}`, borderRadius: '14px 14px 0 0', animation: 'cw3-up 140ms ease-out', minHeight: 0 }}>
         <div aria-hidden="true" style={{ flex: 'none', display: 'flex', justifyContent: 'center', paddingTop: 8 }}><span style={{ width: 32, height: 2, borderRadius: 1, background: c('l2') }} /></div>
-        <div style={{ flex: 'none', display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 4px 8px 16px', borderBottom: `1px solid ${c('l1')}` }}>
+        <div style={{ flex: 'none', display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 4px 8px 16px', borderBottom: top ? 0 : `1px solid ${c('l1')}` }}>
           <div style={{ flex: 1, minWidth: 0, padding: '6px 0' }}>
             <div style={{ fontSize: titleMono ? 22 : 16, fontWeight: titleMono ? 700 : 600, color: c('t1'), overflowWrap: 'anywhere', ...(titleMono ? MONO : null) }}>{title}</div>
             {sub ? <div style={{ fontSize: 13, color: c('t3'), marginTop: 2, overflowWrap: 'anywhere' }}>{sub}</div> : null}
@@ -150,7 +152,8 @@ export function Sheet({ title, sub, action, onAction, onClose, children, foot, h
           {action ? <button type="button" onClick={onAction} data-sheet-action="" style={{ minHeight: 44, padding: '0 10px', fontSize: 13, fontWeight: 600, color: c('t1'), textDecoration: 'underline', textUnderlineOffset: 3, flex: 'none' }}>{action}</button> : null}
           <CloseBtn onClick={onClose} />
         </div>
-        <div className="cw3-scroll" style={{ flex: 1 }}><ErrorBoundary where={`phone/sheet/${name || 'sheet'}`}>{children}</ErrorBoundary></div>
+        {top}
+        <div className="cw3-scroll" style={{ flex: 1, borderTop: top ? `1px solid ${c('l1')}` : 0 }}><ErrorBoundary where={`phone/sheet/${name || 'sheet'}`}>{children}</ErrorBoundary></div>
         {foot ? <div style={{ flex: 'none', padding: `8px 16px calc(16px + ${SAFE_BOTTOM})`, background: c('bg2'), borderTop: `1px solid ${c('l1')}` }}>{foot}</div> : null}
       </div>
     </div>

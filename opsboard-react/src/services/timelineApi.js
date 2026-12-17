@@ -100,6 +100,9 @@ function mapFlight(flight, group) {
     icaoType: flight.icaoType || group?.defaultIcaoType || null,
     dep,
     arr,
+    // the airports' city (or name) as Leon gives them: the phone's flight view shows it under each code (v4)
+    depCity: String(flight.adep?.city || flight.adep?.name || ''),
+    arrCity: String(flight.ades?.city || flight.ades?.name || ''),
     // STD / STA as HH:MM (the names are historical).
     etd: t.stdHm,
     eta: t.staHm,
@@ -163,11 +166,13 @@ function mapAircraft(group) {
 
 // `limitations: false` (a client's pages, 2026-11-15): the limitations list is ops' own and is not asked for at all —
 // the read does not exist on a client's account, and asking left a 404 in the log at every reload.
-export async function fetchTimelineAircraft({ refresh = true, limitations = true } = {}) {
+// `daysAhead` (the phone's Flights list, 2026-12-13): how many days after today the window reaches. 3 everywhere else.
+export async function fetchTimelineAircraft({ refresh = true, limitations = true, daysAhead = 3 } = {}) {
   const now = new Date();
+  const ahead = Number.isFinite(daysAhead) ? Math.max(1, Math.min(60, Math.round(daysAhead))) : 3;
   // Ops window: 1 day before through next 3 days.
   const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1, 0, 0, 0));
-  const to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 4, 0, 0, 0));
+  const to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + ahead + 1, 0, 0, 0));
   // refresh=false serves re-decorated cached flights without forcing a Leon
   // sync — used for SSE-driven refetches so live events stay cheap.
   const query = new URLSearchParams({

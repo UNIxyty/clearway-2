@@ -20,6 +20,10 @@ COPY --from=repo lib/permissions /lib/permissions
 COPY --from=repo lib/clients /lib/clients
 # The one NOTAM parser (2026-11-10): lib/notam-check.mjs imports ../../shared/notam-parse.mjs. Missing → crash loop.
 COPY --from=repo shared/notam-parse.mjs /shared/notam-parse.mjs
+# The NOTAM alert categories' defaults (2026-12-13): lib/notam-rules.mjs imports ../../shared/notam-groups.mjs. Missing → crash loop.
+COPY --from=repo shared/notam-groups.mjs /shared/notam-groups.mjs
+# The one service-status filter (2026-12-13): server.mjs and lib/client-scope.mjs import ../shared/service-status.mjs. Missing → crash loop.
+COPY --from=repo shared/service-status.mjs /shared/service-status.mjs
 # The one email layout (2026-11-10): server.mjs, lib/notam-check.mjs and lib/aip-send.mjs import ../shared/email/*.mjs.
 COPY --from=repo shared/email /shared/email
 # No secret in the image, or no image: the wall's .env and data/ (device keys) stay out (.dockerignore, compose mounts

@@ -9,9 +9,15 @@ import { TONE, mono } from "../ui/tokens";
 import { Button, Icon, dayTimeZ, hmZ } from "../ui/primitives";
 import { Tooltip, TypeChip, useHotkeys } from "./controls";
 import { intakeApi, type Leg, type People, type Prepared, type RequestDetail } from "./api";
-import { CARD, LeonPill, dateRange, errText, fieldOf, fmtMin, legDate, legKeyOf, legNo, legRoute, listWords, plural } from "./intake-shared";
+import { CARD, LeonPill, tripWord, tripWords, dateRange, errText, fieldOf, fmtMin, legDate, legKeyOf, legNo, legRoute, listWords, plural } from "./intake-shared";
 import { Pipeline } from "./intake-pipeline";
-import { ReviewCard } from "./intake-review";
+import { LegSections, ReviewCard } from "./intake-review";
+import { HeadBlock } from "./v2-head";
+import { SourcesSection } from "./v2-sources";
+import { AlreadyInLeon, ReadBack, useLeonMatches, useV2State, type UpdatePlan } from "./v2-leon";
+import { BottomBar, CheckEmailDialog, UpdateDialog } from "./v2-send";
+import { EMAIL_CHANNEL, openEmailWindow } from "./v2-email-window";
+import { Btn, V2_CSS } from "./v2-ui";
 import { NotificationCard } from "./intake-notification";
 import { CancellationPanel } from "./intake-cancel";
 import { SentSection, EmailsSection, latestWrites } from "./intake-sent";
@@ -34,6 +40,22 @@ export function RequestDetailView({ id, updatedAt, onCollapse, onChanged, runsAs
   const [emailRead, setEmailRead] = useState(false);
   useEffect(() => { setEmailRead(Boolean(emailReadAt(id))); }, [id]);
   const onEmailRead = useCallback(() => { markEmailRead(id); setEmailRead(true); }, [id]);
+  // Flight Intake v2: the original email opens in a window of its own (a browser that blocks it gets the drawer); the
+  // window tells this page when the email was opened. Then the two steps before Leon, and an update of an existing trip.
+  const openEmail = useCallback(() => { if (!openEmailWindow(id)) setDrawer(true); }, [id]);
+  useEffect(() => {
+    let ch: BroadcastChannel | null = null;
+    try { ch = new BroadcastChannel(EMAIL_CHANNEL); ch.onmessage = (e) => { if (e.data?.id === id) { markEmailRead(id); setEmailRead(true); } }; } catch { /* no channel: the service's record is read on the next refresh */ }
+    return () => { try { ch?.close(); } catch { /* closed */ } };
+  }, [id]);
+  const [askEmail, setAskEmail] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [updating, setUpdating] = useState<UpdatePlan | null>(null);
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const v2state = useV2State();
+  const [v2open, setV2open] = useState({ services: 0, people: 0 });
+  const onV2Services = useCallback((n: number) => setV2open((o) => (o.services === n ? o : { ...o, services: n })), []);
+  const onV2People = useCallback((n: number) => setV2open((o) => (o.people === n ? o : { ...o, people: n })), []);
   const [rawOpen, setRawOpen] = useState(false);
   const [defs, setDefs] = useState<Def[] | null>(defsCache);
   const [people, setPeople] = useState<People | null>(null);
@@ -115,7 +137,7 @@ export function RequestDetailView({ id, updatedAt, onCollapse, onChanged, runsAs
   const resolveLeg = useCallback(async (leg: number, action: "check" | "not_in_leon") => {
     try {
       const r = await intakeApi.resolveLeg(id, leg, action); const { outcome, ...d } = r; setDetail(d as RequestDetail); onChanged();
-      if (action === "check") return outcome?.found ? `Found in Leon as flight ${outcome.flightNid}.` : outcome?.message ?? "Not found in Leon.";
+      if (action === "check") return outcome?.found ? `Found in Leon (${tripWord(outcome.tripNumber)}).` : outcome?.message ?? "Not found in Leon.";
       return null;
     } catch (e) { return errText(e); }
   }, [id, onChanged]);
@@ -129,8 +151,10 @@ export function RequestDetailView({ id, updatedAt, onCollapse, onChanged, runsAs
   }, [id, preparing, load]);
 
   const legs = detail?.review?.legs ?? [];
+  const dupOpenNow = !!detail?.request.duplicate && !detail.request.duplicate.error && !detail.request.duplicateResolution;
+  const matches = useLeonMatches(id, !!detail?.review && dupOpenNow && v2state != null, String(detail?.review?.version ?? 0));
   useHotkeys({
-    o: (e) => { e.preventDefault(); setDrawer((v) => !v); },
+    o: (e) => { e.preventDefault(); openEmail(); },
     "[": (e) => { e.preventDefault(); if (legs.length) setLegPos((p) => (p - 1 + legs.length) % legs.length); },
     "]": (e) => { e.preventDefault(); if (legs.length) setLegPos((p) => (p + 1) % legs.length); },
     r: (e) => { if (detail?.sent.writes.length) { e.preventDefault(); setRawOpen((v) => !v); } },
@@ -158,62 +182,63 @@ export function RequestDetailView({ id, updatedAt, onCollapse, onChanged, runsAs
   const liveLegs = legs.filter((l) => !l.removed);
   const anySent = detail.sent.writes.length > 0;
   const dupOpen = !!r.duplicate && !r.duplicate.error && !r.duplicateResolution;
+  // the original email counts as opened when this window saw it open, or the request holds anyone's opening of it
+  const emailSeen = emailRead || (detail.v2?.emailRead.length ?? 0) > 0;
+  const v2ReloadKey = `${detail.review?.version ?? 0}:${detail.extractions[0]?.id ?? ""}`;
+  const reviewProps = {
+    detail, apply, defs, legPos, setLegPos, closed, people, peopleError, reveal, setReveal, doReveal: (sec: string) => void doReveal(sec),
+    editPeople: async (b: Parameters<typeof intakeApi.editPeople>[1]) => { const p = await intakeApi.editPeople(id, b); setPeople(p); setReveal({ phase: "off" }); onChanged(); },
+    reprocess, reprocessing, reprocessMsg, onPrepare: () => void onPrepare(), preparing, prepareError, emailRead: emailSeen, onOpenEmail: openEmail, v2ReloadKey, onV2Services, onV2People,
+  };
+  // 2.10: first the original email (when nobody opened it), then the final summary; an update has its own summary
+  const review = () => { if (!emailSeen) { setAskEmail(true); return; } if (updating) setUpdateOpen(true); else void onPrepare(); };
 
   return (
-    <div className="cw-expand" style={{ padding: "16px 16px 20px", background: cw.bgSunken, borderTop: `1px solid ${cw.border}`, display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ ...CARD, padding: "18px 20px", display: "flex", flexDirection: "column", gap: 14 }}>
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 16, flexWrap: "wrap" }}>
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 4, minWidth: 260 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: cw.textMuted }}><TypeChip type={r.type} long />{r.sender ? `from ${r.sender}` : null}</div>
-            <div style={{ ...mono({ fontSize: 22, fontWeight: 600 }), letterSpacing: "0.01em" }}>{r.reference}</div>
-            <div style={{ fontSize: 13, color: cw.textMuted }}>
-              Received <span style={mono()}>{dayTimeZ(r.receivedAt, { alwaysDate: true })}</span> from {r.fromAddr?.replace(/"/g, "") ?? r.sender ?? "an unknown sender"} · {plural(liveLegs.length || r.legsCount || 0, "leg")}{dateRange(legs) ? ` · ${dateRange(legs)}` : ""}
-            </div>
-            {r.referenceBuilt && <div style={{ fontSize: 12.5, color: cw.textMuted }}>The email has no reference. The agent built this one from the callsign and date.</div>}
-          </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", paddingTop: 4 }}>
-            <Button variant="secondary" size="sm" icon="mail" keycap="o" aria-haspopup="dialog" onClick={() => setDrawer(true)}>Original email · {plural(nAtt, "attachment")}</Button>
-          </div>
-        </div>
-
+    <div className="cw-expand" data-v2="request" style={{ padding: "20px 16px 20px", background: cw.bgPage, borderTop: `1px solid ${cw.border}`, display: "flex", flexDirection: "column", gap: 24, fontSize: 13, fontVariantNumeric: "tabular-nums slashed-zero" }}>
+      <style>{V2_CSS}</style>
+      <HeadBlock detail={detail} banner={dupOpen ? { tone: "red", icon: "circle-alert", title: "Already in Leon", body: "the flights below match. Nothing has been sent." } : bannerFor(detail, now, closed)} emailSeen={emailSeen} onOpenEmail={openEmail}
+        actions={<Actions detail={detail} closed={closed} apply={apply} reprocess={reprocess} reprocessing={reprocessing}
+          lookupNow={async () => { try { setDetail(await intakeApi.lookup(id)); onChanged(); } catch (e) { setSaveError(e instanceof Error ? e.message : "The look-up did not run."); } }}
+          answer={async (v) => { try { setDetail(await (v === "yes" ? intakeApi.approve(id) : intakeApi.decline(id))); onChanged(); } catch (e) { setSaveError(e instanceof Error ? e.message : "The answer was not recorded."); } }} />}>
         {r.duplicate?.error && (
-          <div role="alert" style={{ borderRadius: 12, padding: "14px 16px", background: TONE.red.bg, border: `1.5px solid ${cw.danger}`, display: "flex", gap: 12 }}>
+          <div role="alert" style={{ borderRadius: 8, padding: "12px 16px", background: TONE.red.bg, border: `1px solid ${cw.danger}`, display: "flex", gap: 12 }}>
             <Icon name="circle-alert" size={20} color={cw.dangerText} />
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <div style={{ fontSize: 16, fontWeight: 700, color: cw.dangerText }}>The duplicate check did not run.</div>
-              <div style={{ fontSize: 13.5, lineHeight: 1.55, color: cw.textBody }}>The agent could not ask Leon whether these flights already exist: {r.duplicate.error} Check Leon for the same registration, route and dates before you confirm.</div>
+              <div style={{ fontSize: 16, fontWeight: 600, color: cw.dangerText }}>The duplicate check did not run.</div>
+              <div style={{ lineHeight: 1.5, color: cw.textBody }}>The agent could not ask Leon whether these flights already exist: {r.duplicate.error} Check Leon for the same registration, route and dates before you confirm.</div>
             </div>
           </div>
         )}
-
-        {dupOpen ? <DuplicateBox detail={detail} apply={apply} /> : <Banner detail={detail} now={now} closed={closed} />}
         {detail.review?.cancellation && <CancellationPanel detail={detail} answer={async (yes) => { try { setDetail(await intakeApi.cancelAnswer(id, yes)); onChanged(); } catch (e) { setSaveError(e instanceof Error ? e.message : "The answer was not recorded."); } }} />}
         {anySent && <LegChips legs={legs} cancelled={new Set((detail.sent.cancels ?? []).filter((w) => w.state === "cancelled").map((w) => w.leg))} />}
         {r.duplicateResolution && (
-          <div style={{ fontSize: 12.5, color: cw.textMuted }}>
-            {r.duplicateResolution.action === "not_duplicate" ? "Marked not a duplicate" : "Closed as a revision to update in Leon by hand"} by {r.duplicateResolution.by}, <span style={mono()}>{hmZ(r.duplicateResolution.at)}</span>.
+          <div style={{ color: cw.textMuted }}>
+            {r.duplicateResolution.action === "not_duplicate" ? "Marked not a duplicate" : r.duplicateResolution.action === "updated" ? "The existing flights were updated in Leon" : "Closed as a revision to update in Leon by hand"} by {r.duplicateResolution.by}, <span style={mono()}>{hmZ(r.duplicateResolution.at)}</span>.
           </div>
         )}
-        <Actions detail={detail} closed={closed} apply={apply} reprocess={reprocess} reprocessing={reprocessing}
-          lookupNow={async () => { try { setDetail(await intakeApi.lookup(id)); onChanged(); } catch (e) { setSaveError(e instanceof Error ? e.message : "The look-up did not run."); } }}
-          answer={async (v) => { try { setDetail(await (v === "yes" ? intakeApi.approve(id) : intakeApi.decline(id))); onChanged(); } catch (e) { setSaveError(e instanceof Error ? e.message : "The answer was not recorded."); } }} />
-        {saveError && <div role="alert" style={{ fontSize: 13, color: cw.dangerText, display: "flex", gap: 8, alignItems: "center" }}><Icon name="circle-alert" size={14} color={cw.dangerText} />Not saved: {saveError}</div>}
-      </div>
+        {saveError && <div role="alert" style={{ color: cw.dangerText, display: "flex", gap: 8, alignItems: "center" }}><Icon name="circle-alert" size={14} color={cw.dangerText} />Not saved: {saveError}</div>}
+      </HeadBlock>
 
-      <div style={{ display: "grid", gridTemplateColumns: "272px minmax(0,1fr)", gap: 14, alignItems: "start" }}>
-        <Pipeline typeLabel={r.typeLabel} stageNames={detail.stageNames} stages={detail.stages} now={now} />
-{r.type === "scheduled" && !liveLegs.length ? <NotificationCard detail={detail} /> : (
-        <ReviewCard detail={detail} apply={apply} defs={defs} legPos={legPos} setLegPos={setLegPos} closed={closed}
-          people={people} peopleError={peopleError} reveal={reveal} setReveal={setReveal} doReveal={(s) => void doReveal(s)} editPeople={async (b) => { const p = await intakeApi.editPeople(id, b); setPeople(p); setReveal({ phase: "off" }); onChanged(); }}
-          reprocess={reprocess} reprocessing={reprocessing} reprocessMsg={reprocessMsg}
-          onPrepare={() => void onPrepare()} preparing={preparing} prepareError={prepareError} emailRead={emailRead} onOpenEmail={() => setDrawer(true)} />
-        )}
-      </div>
+      {dupOpen && <AlreadyInLeon detail={detail} apply={apply} matches={matches} updating={updating} setUpdating={setUpdating} />}
+
+      {r.type === "scheduled" && !liveLegs.length ? <NotificationCard detail={detail} /> : (
+        <>
+          {r.type !== "scheduled" && detail.review && <SourcesSection detail={detail} closed={closed} apply={apply} reprocess={reprocess} reprocessing={reprocessing} reprocessMsg={reprocessMsg} onOpenEmail={openEmail} />}
+          <ReviewCard {...reviewProps} />
+          <LegSections {...reviewProps} />
+        </>
+      )}
       {r.type === "scheduled" && liveLegs.length > 0 && <NotificationCard detail={detail} compact />}
 
+      <ReadBack detail={detail} reloadKey={`${v2ReloadKey}:${r.status}:${detail.sent.writes.length}`} />
       <SentSection detail={detail} rawOpen={rawOpen} setRawOpen={setRawOpen} resolveLeg={resolveLeg} reload={async () => { await load(); onChanged(); }} />
       <EmailsSection detail={detail} />
 
+      <BottomBar detail={detail} closed={closed} open={{ services: v2open.services, people: v2open.people, writes: !!v2state?.writes }} updating={updating} emailSeen={emailSeen} preparing={preparing} error={prepareError} onReview={review} />
+      {askEmail && <CheckEmailDialog busy={checking} onClose={() => setAskEmail(false)}
+        onOpenEmail={() => { setAskEmail(false); openEmail(); }}
+        onChecked={async () => { setChecking(true); const ok = await apply({ op: "email_checked" }); setChecking(false); if (!ok) return; onEmailRead(); setAskEmail(false); if (updating) setUpdateOpen(true); else void onPrepare(); }} />}
+      {updateOpen && updating && <UpdateDialog detail={detail} plan={updating} runsAs={runsAs} onClose={() => setUpdateOpen(false)} onFinished={() => { setUpdateOpen(false); setUpdating(null); void load(); onChanged(); }} />}
       <OriginalEmailDrawer detail={detail} open={drawer} onClose={() => setDrawer(false)} onRead={onEmailRead} />
       {prepared && <ConfirmDialog prepared={prepared} detail={detail} runsAs={runsAs} onFinished={(sent) => { setPrepared(null); void load(); if (sent) onChanged(); }} />}
     </div>
@@ -242,6 +267,8 @@ function legDesc(l: Leg) { const std = fieldOf(l, "std")?.value; const d = legDa
 function legsWord(ns: number[]) { return ns.length === 1 ? `Leg ${ns[0]}` : `Legs ${listWords(ns)}`; }
 export function bannerFor(detail: RequestDetail, now: number, closed: boolean): B | null {
   const r = detail.request; const legs = (detail.review?.legs ?? []).filter((l) => !l.removed);
+  // Flight Intake v2: the existing flights were updated; the request created nothing
+  if (r.duplicateResolution?.action === "updated") { const part = /did not land/.test(r.statusReason ?? ""); return { tone: part ? "red" : "green", icon: part ? "circle-alert" : "circle-check", title: part ? "Updated in Leon, but something did not land" : "Updated in Leon. No new flight was created", body: r.statusReason }; }
   // The provider cancelled a flight we know: that comes first, whatever else the request says.
   const cx = r.type === "scheduled" ? detail.review?.cancellation : null;
   if (cx) {
@@ -282,7 +309,7 @@ export function bannerFor(detail: RequestDetail, now: number, closed: boolean): 
   if (inL.length && inL.length === N) {
     const items = latestWrites(detail).filter((w) => w.state === "in_leon").flatMap((w) => w.checklist ?? []);
     const missing = items.filter((c) => !c.filled).length;
-    const ids = inL.map((l) => l.leon?.flightNid).filter(Boolean) as string[];
+    const trips = inL.map((l) => l.leon?.tripNumber ?? null);
     const at = inL.map((l) => l.leon?.at).filter(Boolean).sort()[0];
     // Passengers or crew Leon did not take: the flights stand, but the banner must not read "Loaded".
     const pplBad = (detail.sent.people ?? []).filter((p) => p.state !== "in_leon" && !(detail.sent.people ?? []).some((q) => q.leg === p.leg && q.kind === p.kind && q.state === "in_leon" && Date.parse(q.updatedAt ?? q.at) > Date.parse(p.updatedAt ?? p.at)));
@@ -290,9 +317,13 @@ export function bannerFor(detail: RequestDetail, now: number, closed: boolean): 
       const what = [...new Set(pplBad.map((p) => (p.kind === "pax" ? "Passengers" : "Crew")))].join(" and "); const ls = [...new Set(pplBad.map((p) => p.leg + 1))];
       return { tone: "red", icon: "circle-alert", title: `${both} in Leon. ${what} of leg ${ls.join(", ")} are NOT in Leon.`, body: `${pplBad.map((p) => `Leg ${p.leg + 1}: ${p.error ?? (p.state === "unknown" ? "Leon did not answer." : "not written.")}`).join(" ")} Add them to the flight in Leon by hand; the request below has their details.` };
     }
+    // Flight Intake v2: a chosen service or permit that the read-back did not find in Leon
+    const results = Object.values((detail.review as { v2?: { result?: Record<string, { legIndex: number; notLanded?: string[] }> } } | null)?.v2?.result ?? {});
+    const lost = results.flatMap((x) => (x.notLanded ?? []).map((n) => `leg ${x.legIndex + 1}: ${n}`));
+    if (lost.length) return { tone: "red", icon: "circle-alert", title: `${both} in Leon. ${plural(lost.length, "chosen service")} did not land.`, body: `${lost.join(" · ")}. Add ${lost.length === 1 ? "it" : "them"} in Leon by hand.` };
     if (missing) return { tone: "red", icon: "circle-alert", title: `${both} in Leon. The checklist is incomplete: ${missing} of ${items.length} items were not filled.`, body: "An older request: the agent used to set checklist statuses. It no longer does; finish the checklist in Leon." };
     return { tone: "green", icon: "circle-check", title: `Loaded. ${N === 2 ? "Both legs are" : N === 1 ? "The leg is" : `All ${N} legs are`} in Leon.`,
-      body: `Created${at ? ` at ${hmZ(at)}` : ""} as flight${ids.length === 1 ? "" : "s"} ${listWords(ids)}. The client's request is in each flight's OPS notes, unactioned; no checklist status was set.${(detail.sent.people ?? []).some((p) => p.kind === "pax" && p.state === "in_leon") ? " Passengers are in the flight's passenger database (PAX → DATABASE)." : ""}${(detail.sent.people ?? []).some((p) => p.kind === "crew" && p.state === "in_leon") ? " Crew are a note in the OPS notes, not assigned in Leon." : ""}` };
+      body: `Created${at ? ` at ${hmZ(at)}` : ""} in ${tripWords(trips)}. The client's request is in each flight's OPS notes, unactioned; no checklist status was set.${(detail.sent.people ?? []).some((p) => p.kind === "pax" && p.state === "in_leon") ? " Passengers are in the flight's passenger database (PAX → DATABASE)." : ""}${(detail.sent.people ?? []).some((p) => p.kind === "crew" && p.state === "in_leon") ? " Crew are a note in the OPS notes, not assigned in Leon." : ""}` };
   }
   // Nothing in Leon.
   if (closed) return { tone: "slate", icon: "circle-minus", title: `${r.ui.label}. Nothing was sent to Leon.`, body: r.statusReason };
@@ -328,60 +359,12 @@ function LegChips({ legs, cancelled = new Set<number>() }: { legs: Leg[]; cancel
         return (
           <div key={l.index} style={{ borderRadius: 10, padding: "10px 12px", background: not ? cw.dangerSolid : cw.bgSurface, border: `1px solid ${not ? cw.danger : cw.border}`, display: "flex", flexDirection: "column", gap: 5, color: not ? cw.textOnPrimary : cw.text }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}><span style={mono({ fontSize: 11.5, fontWeight: 700 })}>LEG {legNo(l)}</span><span style={mono({ fontSize: 13, fontWeight: 600 })}>{legRoute(l)}</span></div>
-            <div><LeonPill k={k} id={l.leon?.flightNid} /></div>
+            <div><LeonPill k={k} trip={l.leon?.tripNumber} /></div>
             {cancelled.has(l.index) && <span style={{ fontSize: 12, fontWeight: 600, color: cw.textMuted }}>Cancelled in Leon (kept, not removed)</span>}
             {not && l.leon?.error && <span style={{ fontSize: 12 }}>{l.leon.error}</span>}
           </div>
         );
       })}
-    </div>
-  );
-}
-
-// ── Duplicate / revision (§I4) ─────────────────────────────────────────────────────────────────────────
-function DuplicateBox({ detail, apply }: { detail: RequestDetail; apply: (b: Record<string, unknown>) => Promise<boolean> }) {
-  const d = detail.request.duplicate!; const r = detail.request;
-  const [busy, setBusy] = useState<string | null>(null);
-  const ids = d.leonIds.map(String);
-  const ref = d.ours[0]?.reference ?? d.tripNumber ?? null;
-  const created = d.created ? dayTimeZ(d.created, { alwaysDate: true }).split(" ").slice(0, 2).join(" ") : null;
-  const revised = /\b(REVISED|REV|R\d)\b/i.test(r.subject ?? "");
-  const title = ref && d.ours.length ? `Looks like a revision of ${ref}, which is already in Leon.` : `Looks like ${ids.length === 1 ? "a flight" : "flights"} already in Leon: ${listWords(ids)}.`;
-  const why = d.matches[0]?.why;
-  const body = `${revised ? "The subject says REVISED, and the" : "The"} ${why ? why : "aircraft, route and dates"} match${ids.length === 1 ? "es" : ""} ${ids.length === 1 ? "flight" : "flights"} ${listWords(ids)}${created ? `, created on ${created}` : ""}${d.tripNumber ? ` (trip ${d.tripNumber})` : ""}. The agent cannot change flights already in Leon. If the revision is real, update those flights in Leon by hand. Creating this request would make the flights exist twice.`;
-  const act = async (action: "close" | "not_duplicate") => { setBusy(action); await apply({ op: "duplicate", action }); setBusy(null); };
-  const btn = (primary: boolean) => ({ fontFamily: "inherit", display: "flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600, color: primary ? cw.textOnPrimary : cw.text, background: primary ? cw.primary : cw.bgSurface, border: `1px solid ${primary ? cw.primary : cw.borderControl}`, borderRadius: 9, padding: "8px 13px", cursor: "pointer" } as const);
-  return (
-    <div role="alert" style={{ borderRadius: 12, padding: "16px 18px", background: TONE.red.bg, border: `1.5px solid ${cw.danger}`, display: "flex", flexDirection: "column", gap: 12 }}>
-      <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-        <Icon name="copy" size={22} color={cw.dangerText} />
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <div style={{ fontSize: 17, fontWeight: 800, color: cw.dangerText }}>{title}</div>
-          <div style={{ fontSize: 13.5, lineHeight: 1.55, color: cw.textBody, maxWidth: 860 }}>{body}</div>
-        </div>
-      </div>
-      {d.rows.length > 0 && (
-        <div role="table" aria-label="This request compared with Leon" style={{ background: cw.bgSurface, border: `1px solid ${TONE.red.bd}`, borderRadius: 10, overflow: "hidden", marginLeft: 34 }}>
-          <div role="row" style={{ display: "grid", gridTemplateColumns: "140px 1fr 1fr 80px", gap: 12, padding: "9px 14px", fontSize: 10.5, fontWeight: 700, letterSpacing: "0.08em", color: cw.textMuted, background: cw.bgPage }}>
-            <span role="columnheader">FIELD</span><span role="columnheader">THIS REQUEST · {r.reference}</span><span role="columnheader">IN LEON · {ids.join(", ")}</span><span />
-          </div>
-          {d.rows.map((x, i) => (
-            <div role="row" key={i} style={{ display: "grid", gridTemplateColumns: "140px 1fr 1fr 80px", gap: 12, padding: "8px 14px", borderTop: `1px solid ${cw.divider}`, background: x.differs ? TONE.amber.bg : x.field === "Leg" ? cw.bgPage : cw.bgSurface, alignItems: "center" }}>
-              <span role="cell" style={{ fontSize: 12.5, color: cw.textMuted }}>{x.field}</span>
-              <span role="cell" style={mono({ fontSize: 13, fontWeight: 600 })}>{x.mine}</span>
-              <span role="cell" style={mono({ fontSize: 13, fontWeight: 600 })}>{x.theirs}</span>
-              <span role="cell" style={{ fontSize: 11, fontWeight: 700, color: TONE.amber.fg }}>{x.differs ? "DIFFERS" : ""}</span>
-            </div>
-          ))}
-        </div>
-      )}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginLeft: 34 }}>
-        <button type="button" className="ag-focus" disabled={busy !== null} onClick={() => void act("close")} style={btn(true)}><Icon name="x" size={14} color={cw.textOnPrimary} />{busy === "close" ? "Closing…" : "Close · I will update Leon by hand"}</button>
-        <Tooltip label="Leon link not configured">
-          {(tp) => <button type="button" className="ag-focus" aria-disabled="true" {...tp} onClick={() => {}} style={{ ...btn(false), cursor: "not-allowed", opacity: 0.5 }}><Icon name="external-link" size={14} color={cw.textMuted} />Open {ids[0] ?? ""} in Leon</button>}
-        </Tooltip>
-        <button type="button" className="ag-focus" disabled={busy !== null} onClick={() => void act("not_duplicate")} style={btn(false)}><Icon name="eye" size={14} color={cw.textMuted} />{busy === "not_duplicate" ? "Saving…" : "Not a duplicate · review it"}</button>
-      </div>
     </div>
   );
 }
@@ -399,8 +382,8 @@ function Actions({ detail, closed, apply, reprocess, reprocessing, lookupNow, an
     const expired = r.closedReason === "expired";
     return (
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <Button variant="primary" size="sm" icon="check" disabled={looking} onClick={() => { setLooking(true); void answer("yes").finally(() => setLooking(false)); }}>{looking ? "Recording…" : expired ? "Process anyway" : "Process it"}</Button>
-        {!expired && <Button variant="secondary" size="sm" icon="x" disabled={looking} onClick={() => { setLooking(true); void answer("no").finally(() => setLooking(false)); }}>Skip it</Button>}
+        <Btn variant="primary" icon="check" disabled={looking} onClick={() => { setLooking(true); void answer("yes").finally(() => setLooking(false)); }}>{looking ? "Recording…" : expired ? "Process anyway" : "Process it"}</Btn>
+        {!expired && <Btn icon="x" disabled={looking} onClick={() => { setLooking(true); void answer("no").finally(() => setLooking(false)); }}>Skip it</Btn>}
       </div>
     );
   }
@@ -417,12 +400,12 @@ function Actions({ detail, closed, apply, reprocess, reprocessing, lookupNow, an
     setBusy(false); setAsk(null);
   };
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {scheduled && r.status === "collecting" && <Button variant="secondary" size="sm" icon="search" disabled={looking} onClick={() => { setLooking(true); void lookupNow().finally(() => setLooking(false)); }}>{looking ? "Looking up…" : "Look up now"}</Button>}
-        {!scheduled && !anyInLeon && <Button variant="secondary" size="sm" icon="refresh-cw" disabled={reprocessing !== null} onClick={() => setAsk("reextract")}>Re-extract</Button>}
-        <Button variant="secondary" size="sm" icon="check" onClick={() => setAsk("handled_manually")}>Mark handled manually</Button>
-        {!anyInLeon && <Button variant="ghost" size="sm" icon="x" style={{ color: cw.dangerText }} onClick={() => setAsk("cancelled")}>Cancel request</Button>}
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-end" }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+        {scheduled && r.status === "collecting" && <Btn icon="search" disabled={looking} onClick={() => { setLooking(true); void lookupNow().finally(() => setLooking(false)); }}>{looking ? "Looking up…" : "Look up now"}</Btn>}
+        {!scheduled && !anyInLeon && <Btn icon="rotate-cw" disabled={reprocessing !== null} onClick={() => setAsk("reextract")}>Re-extract</Btn>}
+        <Btn icon="check-check" onClick={() => setAsk("handled_manually")}>Mark handled manually</Btn>
+        {!anyInLeon && <Btn variant="danger-text" onClick={() => setAsk("cancelled")}>Cancel request</Btn>}
       </div>
       {q && (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12.5, color: cw.textBody }}>

@@ -17,6 +17,7 @@ import { WX_LOOK, activeDuring, categorise, cleanCondition, clockOf, dayOf, nota
 import { useWallBoard } from "@/lib/m/wall";
 import { PdfView, type PdfHandle, type PdfStatus } from "@/components/agent/viewer/PdfView";
 import { useThemeMotion } from "@/components/m/motion";
+import WxText from "@/components/portal/WxText";
 
 type Tab = "notams" | "weather" | "docs";
 
@@ -148,11 +149,11 @@ function WeatherTab({ icao }: { icao: string }) {
       <div className="grid grid-cols-2 gap-2">
         {tiles.map(([k, v]) => <div key={k} className="flex flex-col gap-[3px] rounded-[12px] border px-3 py-2.5" style={{ borderColor: bad(k) ? "var(--cw-danger-border)" : "var(--cw-border)", background: bad(k) ? "var(--cw-danger-tint)" : "var(--cw-bg-surface)" }}><span className="text-[12px] font-semibold text-cw-text-muted">{k}</span><span className="font-mono text-[17px] font-semibold" style={{ color: bad(k) ? "var(--cw-danger-text)" : "var(--cw-text)" }}>{v ?? "—"}</span></div>)}
       </div>
-      <pre className="m-0 whitespace-pre-wrap break-words rounded-[10px] border border-cw-border bg-cw-bg-sunken px-3 py-2.5 font-mono text-[13px] leading-normal text-cw-text">{wx.metar}</pre>
+      <pre className="m-0 whitespace-pre-wrap break-words rounded-[10px] border border-cw-border bg-cw-bg-sunken px-3 py-2.5 font-mono text-[13px] leading-normal text-cw-text"><WxText text={wx.metar} /></pre>
       {wx.taf && (
         <>
           <span className="pt-1 text-[17px] font-extrabold">Next hours · TAF</span>
-          <MCard>{wx.periods.map((p, i) => <div key={i} className={`grid min-h-14 grid-cols-[88px_52px_minmax(0,1fr)] items-center gap-2.5 px-3.5 py-1.5 ${i ? "border-t border-cw-divider" : ""}`}><span className="font-mono text-[13.5px] font-semibold">{p.when}</span><span className="inline-flex h-[22px] items-center justify-center rounded-[5px] px-1.5 font-mono text-[11px] font-bold" style={{ background: p.category ? WX_LOOK[p.category].bg : "var(--cw-neutral-tint)", color: p.category ? WX_LOOK[p.category].fg : "var(--cw-neutral-text)" }}>{p.category ?? "—"}</span><span className="break-words font-mono text-[12.5px] text-cw-text-body">{p.text}</span></div>)}</MCard>
+          <MCard>{wx.periods.map((p, i) => <div key={i} className={`grid min-h-14 grid-cols-[88px_52px_minmax(0,1fr)] items-center gap-2.5 px-3.5 py-1.5 ${i ? "border-t border-cw-divider" : ""}`}><span className="font-mono text-[13.5px] font-semibold">{p.when}</span><span className="inline-flex h-[22px] items-center justify-center rounded-[5px] px-1.5 font-mono text-[11px] font-bold" style={{ background: p.category ? WX_LOOK[p.category].bg : "var(--cw-neutral-tint)", color: p.category ? WX_LOOK[p.category].fg : "var(--cw-neutral-text)" }}>{p.category ?? "—"}</span><span className="break-words font-mono text-[12.5px] text-cw-text-body"><WxText text={p.text} kind="taf" /></span></div>)}</MCard>
           <span className="text-[12px] text-cw-text-muted">Categories are read from the visibility and ceiling in each group; the wall’s own category for today’s flights comes from CheckWX.</span>
         </>
       )}

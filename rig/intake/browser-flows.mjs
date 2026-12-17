@@ -33,13 +33,13 @@ const go = async (id) => { await page.goto(`${BASE}/agent/intake?r=${id}`, { wai
 
 // 1. YU-LSA: conflict → choose the email's value; reveal; confirm dialog; double click.
 await go(yu);
-await page.getByRole("tab").filter({ hasText: "LEG 2" }).first().click(); await page.waitForTimeout(600);
+await page.locator('[role="tab"][data-leg-tab="2"]').first().click(); await page.waitForTimeout(600);
 const useEmail = page.getByRole("button", { name: /Use the email/i }).first();
 ok(await useEmail.count() > 0, "conflict row offers 'Use the email's value'");
 await page.screenshot({ path: `${OUT}/flow-1-conflict.png`, fullPage: true });
 for (let i = 0; i < 4 && (await page.getByRole("button", { name: /Use the email/i }).count()) > 0; i += 1) { await page.getByRole("button", { name: /Use the email/i }).first().click(); await page.waitForTimeout(2000); }
 ok((await page.getByText(/Chose the email body/).count()) > 0, "conflict resolved, row marked EDITED with who");
-await page.getByRole("tab").filter({ hasText: "LEG 1" }).first().click(); await page.waitForTimeout(600);
+await page.locator('[role="tab"][data-leg-tab="1"]').first().click(); await page.waitForTimeout(600);
 await page.getByRole("button", { name: /Show personal data/i }).first().click(); await page.waitForTimeout(300);
 await page.getByRole("button", { name: /Show for 30 s/i }).first().click(); await page.waitForTimeout(1500);
 const shown = await page.evaluate(() => /XX000000\d/.test(document.body.innerText));
@@ -60,7 +60,7 @@ await page.screenshot({ path: `${OUT}/flow-3-dialog.png` });
 ok((await page.getByText(/Expires in \d:\d\d/).count()) > 0, "dialog shows the expiry countdown");
 ok(!(await page.evaluate(() => /XX000000\d|01 Jan 1980/.test(document.querySelector('[role="dialog"]').innerText))), "no personal data in the confirmation dialog");
 const before = creates();
-const create = page.locator('[role="dialog"]').getByRole("button", { name: /^(Create in Leon|Send to Leon)$/ });
+const create = page.locator('[role="dialog"]').getByRole("button", { name: /^Send to Leon$/ });
 faults({ hangFlightNo: ["YULSA"], hangMs: 6000 }); // Leon answers slowly, so the waiting state is visible
 const t0 = Date.now();
 await create.dblclick().catch(() => {}); await create.click({ timeout: 500 }).catch(() => {});
@@ -84,7 +84,7 @@ ok((await page.getByText(/Loaded\. Both legs are in Leon/).count()) > 0, "banner
 faults({ refuseFlightNo: ["AMQ5V"], refuseLegOnAdes: ["LFMN"] });
 await go(amq); await readEmail();
 await page.getByRole("button", { name: /Review and create in Leon/i }).first().click(); await page.waitForSelector('[role="dialog"]'); await page.waitForTimeout(500);
-await page.locator('[role="dialog"]').getByRole("button", { name: /^Create in Leon$/ }).click();
+await page.locator('[role="dialog"]').getByRole("button", { name: /^Send to Leon$/ }).click();
 await page.waitForTimeout(8000);
 await go(amq); await page.screenshot({ path: `${OUT}/flow-7-partial.png`, fullPage: true });
 ok((await page.getByText(/Partly loaded\. 1 of 2 legs are in Leon\. Leg 2 is NOT\./).count()) > 0, "banner: Partly loaded. 1 of 2 legs are in Leon. Leg 2 is NOT.");

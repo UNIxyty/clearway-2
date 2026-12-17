@@ -9,15 +9,21 @@ import { fetchFlightInfo, resyncNotamCheckAirport } from '../../services/timelin
 import { useCanAction } from '../../AuthGate';
 import { fetchPassengers } from '../../client/clientApi';
 import MapView, { mapStateOf, useCoords } from '../../client/MapView';
-import { prepareNotams, validityText } from '../../../../shared/notam-parse.mjs';
+import { prepareNotams } from '../../../../shared/notam-parse.mjs';
 import ErrorBoundary from '../../components/ErrorBoundary';
+import { useServiceStatus } from '../../components/ServiceStatus';
+import AirportSheet from './Airport';
+import { LIVE_MAP } from './flags';
+import { ServicesRow, ServicesSheet } from './Services';
 import { Icon } from '../icons';
-import { Btn, CloseBtn, MONO, Msg, SAFE_TOP, Segmented, Sheet, c } from '../kit';
+import { CloseBtn, MONO, Msg, SAFE_TOP, Sheet, c } from '../kit';
 import { flightStatus, limListOf } from './model';
-import { MIN, agoText, hm, msOf, p2, spanText } from './util';
+import { MIN, hm, msOf, p2, spanText } from './util';
 
 const LAB = { fontSize: 11, fontWeight: 600, letterSpacing: '.08em', color: c('t4'), whiteSpace: 'nowrap' };
-const CAT = { VFR: 'ok', MVFR: 'air', IFR: 'bad', LIFR: 'bad' };
+const CAT = { VFR: 'ok', MVFR: 'warn', IFR: 'bad', LIFR: 'bad' };   // v4: marginal is amber
+/** Flightradar24 by registration: the address takes it without the dash (YL-ABC → YLABC). */
+export const fr24Href = (reg) => { const r = String(reg || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return r ? `https://www.flightradar24.com/${r}` : ''; };
 const OLD_AFTER_MS = 6 * 3_600_000;
 const bad = (text) => <span style={{ color: c('bad') }}>{text}</span>;
 
@@ -113,7 +119,13 @@ function OpenFlight({ p, role, me, user, nowMs, stale, limitations, notamState, 
   const ntmOn = staff || (!canc && sw.includes('notams'));
   const mapOn = staff || sw.includes('radar');
   const paxOn = staff || (Boolean(me?.passengerLevel) && me.passengerLevel !== 'off' && !canc);
-  const coords = useCoords(mapOn ? [p.adep, p.ades] : []);
+  const coords = useCoords(LIVE_MAP && mapOn ? [p.adep, p.ades] : []);
+  // a client's service status: only with the Service status switch, and only the filtered list the server sends them
+  // v4: one Services row for everyone who may see it: staff always, a client only with the Service status switch
+  const svcOn = staff || (sw.includes('services') && !canc);
+  const svc = useServiceStatus(f?.flightNid, f?.oprId, svcOn);
+  const svcState = svc.state === 'ok' || svc.services ? 'ok' : svc.state === 'failed' ? 'failed' : 'loading';
+  const fr24 = mapOn ? fr24Href(p.reg) : '';
 
   const minute = Math.floor(nowMs / MIN);
   const notams = useMemo(() => {
@@ -157,24 +169,32 @@ function OpenFlight({ p, role, me, user, nowMs, stale, limitations, notamState, 
     </button>
   );
 
+  // v4: the two codes are the way into the Airport sheet. Under each: the city and a chevron (the old "Weather ·
+  // NOTAM" words are gone); the flight category stays beside the code.
   const airport = (side) => {
     const code = side === 'dep' ? p.adep : p.ades;
     const right = side === 'arr';
     const cat = wxOn ? ((side === 'dep' ? f.wxDep : f.wxArr) || info.data?.weather?.[side]?.category || '') : '';
-    const n = ntmOn && notams[side]?.ok ? notams[side].items.length : null;
-    const parts = [wxOn ? 'Weather' : '', ntmOn ? `NOTAM${n == null ? '' : ` ${n}`}` : ''].filter(Boolean);
+    const city = (side === 'dep' ? f.depCity : f.arrCity) || '';
+    const canOpen = Boolean(code) && (wxOn || ntmOn);
+    const what = [wxOn ? 'weather' : '', ntmOn ? 'NOTAMs' : '', staff ? 'AIP' : ''].filter(Boolean);
     const inner = (
       <>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexDirection: right ? 'row-reverse' : 'row', minWidth: 0 }}>
+        <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexDirection: right ? 'row-reverse' : 'row', minWidth: 0 }}>
           <span style={{ ...MONO, fontSize: 22, fontWeight: 700, lineHeight: 1, color: c('t1') }}>{code || '····'}</span>
           {cat && CAT[cat] ? <span data-wx-cat={cat} style={{ ...MONO, display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700, color: c(CAT[cat]) }}><i style={{ width: 6, height: 6, borderRadius: 3, background: c(CAT[cat]), display: 'block' }} />{cat}</span> : null}
         </span>
-        {parts.length ? <span style={{ fontSize: 13, color: c('t2'), whiteSpace: 'nowrap' }}>{parts.join(' · ')} ›</span> : null}
+        {canOpen || city ? (
+          <span style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, maxWidth: '100%', fontSize: 13, color: c('t3') }}>
+            <span data-airport-city="" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{city || (canOpen ? (ntmOn && wxOn ? 'Weather, NOTAMs' : wxOn ? 'Weather' : 'NOTAMs') : '')}</span>
+            {canOpen ? <Icon name="chevron-right" size={16} color={c('t4')} style={{ flex: 'none' }} /> : null}
+          </span>
+        ) : null}
       </>
     );
-    const style = { minWidth: 0, minHeight: 44, padding: '16px 0 12px', display: 'flex', flexDirection: 'column', alignItems: right ? 'flex-end' : 'flex-start', gap: 8, textAlign: right ? 'right' : 'left' };
-    if (!parts.length || !code) return <div data-airport={code} data-side={side} style={style}>{inner}</div>;
-    return <button type="button" className="cw3-press" data-airport={code} data-side={side} onClick={() => setSheet(`ap:${side}`)} aria-label={`${code}: ${parts.join(' and ')}`} style={style}>{inner}</button>;
+    const style = { minWidth: 0, minHeight: 76, padding: '16px 0 12px', display: 'flex', flexDirection: 'column', alignItems: right ? 'flex-end' : 'flex-start', gap: 8, textAlign: right ? 'right' : 'left' };
+    if (!canOpen) return <div data-airport={code} data-side={side} style={style}>{inner}</div>;
+    return <button type="button" className="cw3-press" data-airport={code} data-side={side} onClick={() => setSheet(`ap:${side}`)} aria-label={`${code} ${what.join(', ').replace(/, ([^,]*)$/, ' and $1')}`} style={style}>{inner}</button>;
   };
 
   const times = (label, sched, kind, time, delta, right) => (
@@ -234,7 +254,17 @@ function OpenFlight({ p, role, me, user, nowMs, stale, limitations, notamState, 
             {times('STA', f.eta, p.arrKind, p.arrT, Number(f.arrDeltaMin) || 0, true)}
           </div>
 
-          {mapOn ? <MapStrip p={p} coords={coords} theme={theme} words={mapWords} onOpen={canc ? null : () => setMapOpen(true)} /> : null}
+          {LIVE_MAP && mapOn ? <MapStrip p={p} coords={coords} theme={theme} words={mapWords} onOpen={canc ? null : () => setMapOpen(true)} /> : null}
+          {!LIVE_MAP && fr24 ? (
+            <a data-fr24="" href={fr24} target="_blank" rel="noopener noreferrer" className="cw3-press" aria-label={`Open ${p.reg} in Flightradar24, in a new tab`}
+              style={{ minHeight: 52, borderBottom: `1px solid ${c('l1')}`, display: 'flex', alignItems: 'center', gap: 12, color: c('t1'), textDecoration: 'none' }}>
+              <Icon name="radar" size={20} color={c('t3')} style={{ flex: 'none' }} />
+              <span style={{ flex: 1, minWidth: 0, fontSize: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Open in Flightradar24</span>
+              <span style={{ ...MONO, flex: 'none', fontSize: 13, color: c('t3') }}>{p.reg}</span>
+              <Icon name="arrow-up-right" size={16} color={c('t4')} style={{ flex: 'none' }} />
+            </a>
+          ) : null}
+          {svcOn ? <ServicesRow state={svcState} filtered={svc.services} onOpen={() => setSheet('services')} onRetry={svc.reload} /> : null}
 
           {staff && Staff ? (
             <ErrorBoundary where="phone/flight/staff" resetKey={p.id} fallback={(retry) => <Msg data-staff-failed="" title={bad('Couldn’t load the checks for this flight')} body="This part of the page didn’t load. The flight above is still live." action="Try again" onAction={retry} />}>
@@ -248,11 +278,14 @@ function OpenFlight({ p, role, me, user, nowMs, stale, limitations, notamState, 
       {staff ? <div ref={setFootSlot} data-flight-foot="" style={{ flex: 'none' }} /> : null}
 
       {apSide ? (
-        <AirportSheet key={apSide} side={apSide} code={apSide === 'dep' ? p.adep : p.ades} info={info} list={notams[apSide]} wxOn={wxOn} ntmOn={ntmOn} staff={staff}
+        <AirportSheet key={apSide} code={apSide === 'dep' ? p.adep : p.ades} name={(apSide === 'dep' ? f.depCity : f.arrCity) || (apSide === 'dep' ? 'Departure' : 'Arrival')}
+          loading={!info.data && info.state === 'loading'} failed={!info.data && info.state !== 'loading'} weather={info.data?.weather?.[apSide] || null} at={info.at}
+          list={notams[apSide]} wxOn={wxOn} ntmOn={ntmOn} staff={staff} aip={staff ? (info.data ? info.data.aip?.[apSide] || { available: false } : null) : undefined}
           review={staff ? (notamState?.airports || []).find((a) => a.icao === (apSide === 'dep' ? p.adep : p.ades)) : null}
-          nowMs={nowMs} again={again} onAgain={fetchAgain} onRetry={loadInfo} onClose={closeSheet} />
+          notLive={stale ? { at: info.at } : null} nowMs={nowMs} again={again} onAgain={fetchAgain} onRetry={loadInfo} onClose={closeSheet} dark={theme !== 'light'} />
       ) : null}
       {!staff && sheet === 'pax' && paxOn ? <ClientPax p={p} count={paxCount} onClose={closeSheet} /> : null}
+      {svcOn && sheet === 'services' && svc.services ? <ServicesSheet p={p} filtered={svc.services} at={svc.at} failedAgain={svc.state === 'failed'} onClose={closeSheet} /> : null}
     </Frame>
   );
 }
@@ -369,107 +402,6 @@ function MapOverlay({ p, coords, theme, nowMs, onClose }) {
         </ErrorBoundary>
       </div>
     </div>
-  );
-}
-
-// ───────────────────────────────────────────────────────────────────────────────────────────── airport sheet
-const wxGrid = (w) => [
-  ['WIND', w.windDegrees != null ? `${String(w.windDegrees).padStart(3, '0')}° ${w.windSpeedKts ?? '—'} kt${w.windGustKts ? ` G${w.windGustKts}` : ''}` : '—'],
-  ['VISIBILITY', w.visibilityMeters != null ? (w.visibilityMeters >= 9999 ? '10 km+' : `${Math.round(w.visibilityMeters)} m`) : '—'],
-  ['CEILING', w.ceilingFeet != null ? `${w.ceilingFeet} ft` : 'None'],
-  ['TEMP / DEW', w.temperatureC != null ? `${w.temperatureC}° / ${w.dewpointC ?? '—'}°` : '—'],
-  ['QNH', w.qnhHpa != null ? `${w.qnhHpa} hPa` : '—'],
-  ['CATEGORY', w.category || '—'],
-];
-const FIELD_KEYS = ['q', 'a', 'b', 'c', 'd', 'e', 'f', 'g'];
-
-/** One NOTAM, one field per line (Q A B C D E F G). `isNew`: staff have not checked it yet today. */
-function NotamCard({ x, n, isNew }) {
-  const fl = x.fields || {};
-  const id = fl.id || x.number || x.id || `#${n}`;
-  const rows = FIELD_KEYS.filter((k) => fl[k]);
-  return (
-    <div data-notam={id} data-new={isNew ? '' : undefined} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12, borderBottom: `1px solid ${c('l1')}` }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-        <span style={{ ...MONO, fontSize: 13, fontWeight: 700, color: c('t1') }}>{id}</span>
-        {isNew ? <span style={{ ...MONO, fontSize: 11, fontWeight: 700, color: c('warn') }}>NEW</span> : null}
-        <span style={{ ...MONO, flex: 1, minWidth: 0, fontSize: 11, color: c('t3'), textAlign: 'right', overflowWrap: 'anywhere' }}>{validityText(fl)}</span>
-      </div>
-      {fl.parsed && rows.length ? (
-        <div style={{ display: 'grid', gridTemplateColumns: '24px minmax(0,1fr)', rowGap: 4 }}>
-          {rows.map((k) => [
-            <span key={`${k}k`} style={{ ...MONO, fontSize: 11, lineHeight: k === 'e' ? '20.8px' : 1.6, color: c('t4') }}>{k.toUpperCase()})</span>,
-            <span key={`${k}v`} data-notam-field={k.toUpperCase()} style={{ ...MONO, fontSize: k === 'e' ? 13 : 11, lineHeight: 1.6, color: k === 'e' ? c('t1') : k === 'q' ? c('t4') : c('t2'), whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{fl[k]}</span>,
-          ])}
-        </div>
-      ) : <div style={{ ...MONO, fontSize: 13, lineHeight: 1.6, color: c('t1'), whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{fl.raw || x.condition || x.text || x.raw || ''}</div>}
-    </div>
-  );
-}
-
-function AirportSheet({ side, code, info, list, wxOn, ntmOn, staff, review, nowMs, again, onAgain, onRetry, onClose }) {
-  const w = info.data?.weather?.[side] || null;
-  const unreviewed = useMemo(() => new Set(staff && review && !review.checked ? (review.filtered || []).map((x) => x.number || x.id).filter(Boolean) : []), [staff, review]);
-  const [tab, setTab] = useState(() => (!wxOn ? 'notams' : ntmOn && unreviewed.size ? 'notams' : 'wx'));
-  const count = list?.ok ? list.items.length : null;
-  const checked = info.at ? `${hm(info.at)}Z` : '';
-  const obs = msOf(w?.observed);
-  const isNew = (x) => unreviewed.has(x.number) || unreviewed.has(x.id) || unreviewed.has(x.fields?.id);
-  let body;
-  if (!info.data && info.state === 'loading') body = <div aria-busy="true" aria-label="Loading" data-skeleton="" style={{ padding: 16 }}>{block('100%', 96)}{block('100%', 64, 12)}{block('100%', 64, 12)}</div>;
-  else if (!info.data) body = <Msg data-airport-failed="" title={bad(`Couldn’t fetch weather or NOTAMs for ${code}`)} body="The flight system didn’t answer. Nothing is shown rather than old data." action="Try again" onAction={onRetry} primary />;
-  else if (tab === 'wx') {
-    body = w && !w.error ? (
-      <div data-weather={code} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
-          <span style={LAB}>METAR</span>
-          <span style={{ ...MONO, fontSize: 11, color: c('t3') }}>{Number.isFinite(obs) ? `${hm(obs)}Z · ${agoText(obs, nowMs)}` : ''}</span>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '12px 8px' }}>
-          {wxGrid(w).map(([l, val]) => (
-            <div key={l} style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-              <span style={LAB}>{l}</span>
-              <span style={{ ...MONO, fontSize: 13, color: l === 'CATEGORY' && CAT[w.category] ? c(CAT[w.category]) : c('t1'), overflowWrap: 'anywhere' }}>{val}</span>
-            </div>
-          ))}
-        </div>
-        {w.rawText ? <div style={{ ...MONO, fontSize: 13, lineHeight: 1.6, color: c('t2'), background: c('s1'), padding: '8px 12px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{w.rawText}</div> : null}
-      </div>
-    ) : <Msg data-weather-none="" title={`No weather published for ${code}`} body={`No METAR is on file for this airport right now.${checked ? ` Checked ${checked}.` : ''}`} />;
-  } else if (!list?.ok) {
-    body = <Msg data-notams-failed="" title={bad(`Couldn’t fetch NOTAMs for ${code}`)} body="The NOTAM service didn’t answer. Nothing is shown rather than an old list." action="Try again" onAction={onRetry} primary />;
-  } else if (list.items.length === 0) {
-    body = <Msg data-notams-none="" title={`No NOTAMs in force for ${code}`} body={`${checked ? `Checked ${checked}. ` : ''}New ones appear here when they are published.`} />;
-  } else {
-    body = (
-      <>
-        {list.old ? (
-          <div data-notams-old="" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12, borderBottom: `1px solid ${c('l1')}` }}>
-            <div role="status" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, lineHeight: 1.45, color: c('warn') }}>
-              <Icon name="triangle-alert" size={16} style={{ marginTop: 1 }} />
-              <span>{Number.isFinite(list.at) ? `These NOTAMs were fetched at ${hm(list.at)}Z, ${agoText(list.at, nowMs)}. Newer ones may be missing.` : 'These NOTAMs are an old list. Newer ones may be missing.'}</span>
-            </div>
-            {again.said ? <div role="alert" style={{ fontSize: 13, lineHeight: 1.45, color: c('bad') }}>{again.said}</div>
-              : again.at ? <div role="status" style={{ fontSize: 13, lineHeight: 1.45, color: c('t3') }}>Asked again at {hm(again.at)}Z. No newer list came back yet.</div> : null}
-            <Btn data-notams-again="" disabled={again.busy} onClick={() => onAgain(code)}><Icon name="rotate-cw" size={16} />{again.busy ? 'Fetching…' : 'Fetch again'}</Btn>
-          </div>
-        ) : null}
-        <div style={{ opacity: list.old ? 0.6 : 1 }}>
-          {list.items.map((x, i) => <NotamCard key={`${x.fields?.id || x.number || x.id || 'n'}-${i}`} x={x} n={i + 1} isNew={isNew(x)} />)}
-        </div>
-      </>
-    );
-  }
-  return (
-    <Sheet name="airport" data-airport-sheet={code} title={code} titleMono sub={side === 'dep' ? 'Departure' : 'Arrival'} height="88%" onClose={onClose}>
-      {wxOn && ntmOn ? (
-        <div style={{ padding: '12px 16px', borderBottom: `1px solid ${c('l1')}` }}>
-          <Segmented label={`${code}: weather or NOTAMs`} data-airport-tabs="" value={tab} onChange={setTab}
-            options={[{ value: 'wx', label: 'Weather' }, { value: 'notams', label: count == null ? 'NOTAMs' : `NOTAMs ${count}` }]} />
-        </div>
-      ) : null}
-      {body}
-    </Sheet>
   );
 }
 

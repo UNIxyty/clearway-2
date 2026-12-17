@@ -24,6 +24,8 @@ import { isEmailFile, unpackEmail, readableName } from "./unpack.mjs";
 import { enforce, normalise, preclassify, referenceFor, runModel } from "./extract.mjs";
 import { reviewFromExtraction } from "./review.mjs";
 import { flightsBetween, checklistDefinitions } from "./leon-lookup.mjs";
+import { tripWord, tripWords } from "./trip-number.mjs";
+import { mtowFromText } from "./v2/page.mjs";
 import { personalTokens, scrubString, searchTextFor } from "./personal.mjs";
 import { composeReview, composeStopped, sendIntakeEmail } from "./notify.mjs";
 import { classifyAutomatic, calendarsFrom, notificationSignals, decideType, isMailSystemSender, htmlToLines } from "./classify.mjs";
@@ -176,10 +178,10 @@ export async function findDuplicates(review, reference, requestId) {
   for (const m of matches) {
     const leg = review.legs[m.leg]; const f = Object.fromEntries(leg.fields.map((x) => [x.key, x]));
     const hm = (iso) => (iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}` : "—");
-    for (const [label, mine, theirs] of [["Leg", `LEG ${m.leg + 1}`, `Leon ${m.leon.nid}`], ["Flight no.", f.flightNumber?.value, m.leon.flightNo], ["Route", `${f.departure?.value} → ${f.arrival?.value}`, `${m.leon.adep} → ${m.leon.ades}`], ["STD", hm(f.std?.utc), hm(m.leon.std)], ["STA", hm(f.sta?.utc), hm(m.leon.sta)], ["Registration", f.registration?.value, m.leon.registration]])
+    for (const [label, mine, theirs] of [["Leg", `LEG ${m.leg + 1}`, `Leon ${tripWord(m.leon.tripNumber)}`], ["Flight no.", f.flightNumber?.value, m.leon.flightNo], ["Route", `${f.departure?.value} → ${f.arrival?.value}`, `${m.leon.adep} → ${m.leon.ades}`], ["STD", hm(f.std?.utc), hm(m.leon.std)], ["STA", hm(f.sta?.utc), hm(m.leon.sta)], ["Registration", f.registration?.value, m.leon.registration]])
       rows.push({ field: label, mine: mine ?? "—", theirs: theirs ?? "—", differs: label !== "Leg" && String(mine ?? "") !== String(theirs ?? "") });
   }
-  return { matches, ours: ours.map((r) => ({ id: r.id, reference: r.reference, status: r.status })), rows, leonIds: [...new Set(matches.map((m) => m.leon.nid))], created: matches[0]?.leon.created ?? null, tripNumber: matches[0]?.leon.tripNumber ?? null };
+  return { matches, ours: ours.map((r) => ({ id: r.id, reference: r.reference, status: r.status })), rows, leonIds: [...new Set(matches.map((m) => m.leon.nid))], leonTrips: [...new Map(matches.map((m) => [m.leon.nid, m.leon.tripNumber ?? null])).values()], created: matches[0]?.leon.created ?? null, tripNumber: matches[0]?.leon.tripNumber ?? null };
 }
 
 function peopleLine(people, review) {
@@ -337,6 +339,8 @@ export async function processMessage(messageId, opts = {}) {
 
   const defs = model.defs ?? (await checklistDefinitions().catch(() => []));
   const review = reviewFromExtraction(x, defs);
+  // 2.4: the weight the request gives, read by rule from the email and its files, to compare with Leon's fleet
+  { const mtow = mtowFromText(bodyText, ...atts.map((a) => a.text ?? "")); if (mtow) for (const l of review.legs) l.extra.push({ key: "mtow", label: "MTOW", value: mtow, said: `MTOW ${mtow}`, source: "body", state: "extra", note: null }); }
   review.requestSource = requestSource;
   review.extractionId = ex?.id ?? null;
   if (opts.forceHandling) for (const l of review.legs) for (const f of l.fields) if (["extracted", "converted", "cross_checked"].includes(f.state)) { f.state = "low_confidence"; f.note = "Pre-filled from a message that was not recognised. Check it."; }
@@ -360,7 +364,7 @@ export async function processMessage(messageId, opts = {}) {
   const tz = review.legs.some((l) => l.fields.some((f) => f.state === "tz_unknown"));
   const unreadableRequest = roles.some((r) => r.role === "unreadable") && !x.legs.length;
   let status = "needs_review", reason = "Awaiting review";
-  if (duplicate && !duplicate.error) { status = "needs_you"; reason = `Awaiting review · stopped: possible duplicate of Leon ${duplicate.leonIds.join(", ") || duplicate.ours.map((o) => o.reference).join(", ")}`; setStage(stages, "Awaiting review", "hold", `Stopped before review: matches ${duplicate.leonIds.length ? `Leon flight${duplicate.leonIds.length === 1 ? "" : "s"} ${duplicate.leonIds.join(", ")}` : `request ${duplicate.ours.map((o) => o.reference).join(", ")}`}. Nothing has been sent to Leon.`); }
+  if (duplicate && !duplicate.error) { status = "needs_you"; reason = `Awaiting review · stopped: possible duplicate of ${duplicate.leonIds.length ? `Leon ${tripWords(duplicate.leonTrips)}` : duplicate.ours.map((o) => o.reference).join(", ")}`; setStage(stages, "Awaiting review", "hold", `Stopped before review: matches ${duplicate.leonIds.length ? `Leon ${tripWords(duplicate.leonTrips)}` : `request ${duplicate.ours.map((o) => o.reference).join(", ")}`}. Nothing has been sent to Leon.`); }
   else if (duplicate?.error) { status = "needs_you"; reason = "Awaiting review · duplicate check did not run"; setStage(stages, "Awaiting review", "wait", duplicate.error); }
   else if (tz) { status = "needs_you"; reason = "Awaiting review · timezone unknown"; setStage(stages, "Awaiting review", "wait", "Timezone unknown: someone must set it before anything can be sent."); }
   else setStage(stages, "Awaiting review", "wait", "Waiting for someone to check the values, decide the services and confirm.");
@@ -384,7 +388,7 @@ export async function processMessage(messageId, opts = {}) {
   // Notification: review (E2), or needs-you variants. Recorded on the stage note; the last stage is post-send.
   const reqRow = { ...req, reference, sender_name: sender };
   const mail = duplicate && !duplicate.error
-    ? composeStopped(reqRow, { title: "Needs you: possible duplicate", subject: "possible duplicate, nothing created in Leon", what: `The aircraft, route and times match ${duplicate.leonIds.length ? `Leon flight${duplicate.leonIds.length === 1 ? "" : "s"} ${duplicate.leonIds.join(", ")}` : `earlier request ${duplicate.ours.map((o) => o.reference).join(", ")}`}. The agent cannot change flights already in Leon. If this is a revision, update those flights in Leon by hand.`, stage: "Awaiting review, stage 4 of 12. Stopped before building the Leon request." })
+    ? composeStopped(reqRow, { title: "Needs you: possible duplicate", subject: "possible duplicate, nothing created in Leon", what: `The aircraft, route and times match ${duplicate.leonIds.length ? `Leon ${tripWords(duplicate.leonTrips)}` : `earlier request ${duplicate.ours.map((o) => o.reference).join(", ")}`}. The agent cannot change flights already in Leon. If this is a revision, update those flights in Leon by hand.`, stage: "Awaiting review, stage 4 of 12. Stopped before building the Leon request." })
     : composeReview(reqRow, review, { peopleLine: peopleLine(people, review), receivedAt: message.received_at });
   const sent = await sendIntakeEmail(reqRow, mail).catch((e) => ({ ok: false, error: e.message }));
   const aw = stages.find((s) => s.name === "Awaiting review"); aw.note = `${aw.note ?? ""} ${sent.ok ? `${mail.kind.split(" · ")[0]} email ${sent.mode === "capture" ? "captured (not sent)" : "sent"} to ${sent.to?.join(", ")}.` : `Email not sent: ${sent.error}`}`.trim();

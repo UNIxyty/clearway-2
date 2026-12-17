@@ -57,13 +57,24 @@ const LEG_LOOK: Record<LegKey, { fg: string; bg: string; bd: string; ic: string;
   removed: { fg: TONE.slate.fg, bg: TONE.slate.bg, bd: TONE.slate.bd, ic: TONE.slate.ic, icon: "circle-minus" },
   sending: { fg: TONE.blue.fg, bg: TONE.blue.bg, bd: TONE.blue.bd, ic: TONE.blue.ic, icon: null, pulse: true },
 };
-export function LeonPill({ k, id, size = "md" }: { k: LegKey; id?: string | number | null; size?: "md" | "lg" }) {
+/** A Leon flight, named for a person: its TRIP NUMBER (the one ops see in Leon, e.g. 11-2026/43), never the internal
+ *  flight id. When Leon did not give the number, the words say so. (Ops' Flight Intake Bug Report 1, 2026-12-13.) */
+export const tripWord = (tripNumber?: string | null) => (tripNumber ? `trip ${tripNumber}` : "trip number not read");
+/** Several flights: their unique trip numbers; flights whose number was not read are counted, not named by id. */
+export function tripWords(tripNumbers: (string | null | undefined)[]) {
+  const known = [...new Set(tripNumbers.filter(Boolean).map(String))]; const unknown = tripNumbers.filter((n) => !n).length;
+  if (!known.length) return tripNumbers.length > 1 ? `${tripNumbers.length} flights (trip number not read)` : "trip number not read";
+  const head = `trip${known.length === 1 ? "" : "s"} ${known.join(", ")}`;
+  return unknown ? `${head} and ${unknown} more (trip number not read)` : head;
+}
+/** `trip`: Leon's trip number, shown beside "In Leon". */
+export function LeonPill({ k, trip, size = "md" }: { k: LegKey; trip?: string | null; size?: "md" | "lg" }) {
   const l = LEG_LOOK[k];
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: size === "lg" ? 12.5 : 12, fontWeight: 700, color: l.fg, background: l.bg, border: `1px solid ${l.bd}`, borderRadius: 999, padding: size === "lg" ? "4px 11px 4px 8px" : "3px 9px 3px 7px", whiteSpace: "nowrap" }}>
       {l.pulse ? <PulseDot color={l.ic} /> : l.icon ? <Icon name={l.icon} size={size === "lg" ? 13 : 12} color={l.ic} /> : null}
       {LEG_WORD[k]}
-      {k === "in" && id != null && <span style={mono({ fontWeight: 600 })}>· {id}</span>}
+      {k === "in" && trip ? <span style={mono({ fontWeight: 600 })} data-leon-trip="">· {trip}</span> : null}
     </span>
   );
 }
@@ -84,6 +95,13 @@ export function LegSquare({ k, size = 13 }: { k: LegKey; size?: number }) {
 // ── Values ─────────────────────────────────────────────────────────────────────────────────────────────
 export const fieldOf = (leg: Leg, key: string) => leg.fields.find((f) => f.key === key);
 export const legNo = (leg: Leg) => leg.index + 1;
+/** What a leg's tab is called (ops' Flight Intake View 1, 2026-12-13): its callsign; the registration when the request
+ *  gives no callsign; "LEG n" only when it gives neither. */
+export function legName(leg: Leg) {
+  const call = String(fieldOf(leg, "flightNumber")?.value ?? "").trim(); if (call) return call;
+  const reg = String(fieldOf(leg, "registration")?.value ?? "").trim(); if (reg) return reg;
+  return `LEG ${legNo(leg)}`;
+}
 export function legRoute(leg: Leg) { const a = fieldOf(leg, "departure")?.value || "····"; const b = fieldOf(leg, "arrival")?.value || "····"; return `${a} → ${b}`; }
 export function legDate(leg: Leg) { return fieldOf(leg, "date")?.value || ""; }
 export function legDirection(leg: Leg) { return leg.direction ? leg.direction.toUpperCase() : ""; }

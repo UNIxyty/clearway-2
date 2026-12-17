@@ -15,6 +15,7 @@ import { rest } from "../knowledge/retrieval.mjs";
 import { fmtDate } from "./review.mjs";
 import { intakeSettings } from "./settings.mjs";
 import { outcomeWords } from "./leon-people.mjs";
+import { tripWord } from "./trip-number.mjs";
 
 /** Who gets intake emails: Agent settings → Flight intake (falls back to INTAKE_NOTIFY_TO until saved there). */
 export const notifyTo = async () => (await intakeSettings()).notifyTo;
@@ -79,7 +80,7 @@ export function composeProcess(req, review, { links, deadlineAt, question = "pro
   if (question === "cancel") {
     const c = review.cancellation ?? {}; const L = c.legs ?? [];
     const toCancel = L.filter((l) => !l.alreadyCancelled && !l.departed), departed = L.filter((l) => l.departed && !l.alreadyCancelled), already = L.filter((l) => l.alreadyCancelled);
-    const legLine = (l) => `Leg ${l.index + 1} · Leon flight ${l.flightNid} · departs ${l.std ? `${day(l.std)} ${hm(l.std)}Z` : "?"}`;
+    const legLine = (l) => `Leg ${l.index + 1} · Leon ${tripWord(l.tripNumber)} · departs ${l.std ? `${day(l.std)} ${hm(l.std)}Z` : "?"}`;
     return { kind: "E1 · Cancel in Leon?", subject: `Cancel in Leon? ${req.reference} · ${route} · ${when} · cancelled by ${notifSummary(req, review).provider}`, context: `because ${notifSummary(req, review).provider} sent a cancellation for ${req.reference} at ${hm(c.receivedAt)}Z. Nothing has been cancelled in Leon.`, blocks: [
       { type: "heading", text: "The provider cancelled this flight. Cancel it in Leon?" }, { type: "mono", text: req.reference },
       { type: "table", rows: [["Reference", req.reference, true], ["Route", route, true], ["Date", when, true], ["Matched by", c.matchedBy ?? "reference"], ...(c.uidDiffers ? [["Calendar UID", "differs from the one on file (the reference matched)"]] : []), ["To cancel", toCancel.length ? toCancel.map(legLine).join("; ") : "none", true], ...(departed.length ? [["Already departed", `${departed.map(legLine).join("; ")} — the agent will NOT cancel a departed flight; decide by hand`, true]] : []), ...(already.length ? [["Already cancelled in Leon", already.map(legLine).join("; "), true]] : [])] },
@@ -141,7 +142,7 @@ export function composeProcessUnclear(req, review, { quoted, links, question = "
 /** After a send: E3 loaded, E4a partly, E4b nothing, E4c checklist incomplete. */
 export function composeOutcome(req, review, outcome) {
   const legs = review.legs.filter((l) => !l.removed);
-  const states = Object.fromEntries(outcome.legs.map((o) => [o.index, o.state === "in_leon" ? { label: `✓ In Leon · ${o.flightNid}`, tone: "ok" } : o.state === "unknown" ? { label: "? Unknown · checking", tone: "bad" } : { label: "✕ NOT in Leon", tone: "bad" }]));
+  const states = Object.fromEntries(outcome.legs.map((o) => [o.index, o.state === "in_leon" ? { label: `✓ In Leon · ${tripWord(o.tripNumber)}`, tone: "ok" } : o.state === "unknown" ? { label: "? Unknown · checking", tone: "bad" } : { label: "✕ NOT in Leon", tone: "bad" }]));
   const inLeon = outcome.legs.filter((o) => o.state === "in_leon");
   const notIn = outcome.legs.filter((o) => o.state !== "in_leon");
   const unfilled = [];   // checklist statuses are never set by the agent (2026-10-03), so nothing can be "not filled"
@@ -195,7 +196,7 @@ export function composeOutcome(req, review, outcome) {
 /** After a cancel run: which legs Leon cancelled, which it did not, and that cancelled means kept, not removed. */
 export function composeCancelOutcome(req, review, { outcome, by, at }) {
   const done = outcome.filter((o) => o.state === "cancelled"), bad = outcome.filter((o) => ["not_cancelled", "unknown", "not_sent"].includes(o.state)), dep = outcome.filter((o) => o.state === "departed");
-  const row = (o) => ({ n: o.index + 1, route: `Leon flight ${o.flightNid}`, when: o.state === "cancelled" ? (o.already ? "was already cancelled in Leon" : "cancelled in Leon") : o.state === "departed" ? "already departed — not cancelled by the agent" : o.error ?? o.state, state: o.state === "cancelled" ? "✓ Cancelled in Leon" : o.state === "departed" ? "Departed · a person decides" : "✕ NOT cancelled", stateTone: o.state === "cancelled" ? "ok" : "bad" });
+  const row = (o) => ({ n: o.index + 1, route: `Leon ${tripWord(o.tripNumber)}`, when: o.state === "cancelled" ? (o.already ? "was already cancelled in Leon" : "cancelled in Leon") : o.state === "departed" ? "already departed — not cancelled by the agent" : o.error ?? o.state, state: o.state === "cancelled" ? "✓ Cancelled in Leon" : o.state === "departed" ? "Departed · a person decides" : "✕ NOT cancelled", stateTone: o.state === "cancelled" ? "ok" : "bad" });
   const legsBlock = { type: "legs", title: "EVERY LEG", rows: outcome.map(row) };
   const kept = { type: "section", title: "CANCELLED, NOT REMOVED", text: "Leon keeps a cancelled flight (it is marked cancelled and stays on the trip); the agent removed nothing." };
   const cta = { type: "cta", text: "Open the request", url: `${consoleBase()}/agent/intake?r=${req.id}` };

@@ -11,13 +11,14 @@ import {
 import { getDeviceId } from './services/device';
 import { resetWallStream, subscribeWallStream } from './services/wallStream';
 import { errorText } from './services/errorText';
+import { goSignIn, keepSession, onForeground } from './services/session';
 // the console's sign-in gate is the console's own chunk (2026-11-10): the console kit's token CSS strings must not ride
 // in the chunk every surface loads (a client's browser downloads that one)
 const ConsoleGate = lazy(() => import('./components/console/ConsoleGate'));
 
 // `booting`: the console surface renders its shell while the session is still being checked (wall console Stage 1:
 // the top bar, nav and page title paint on the first frame; role-dependent slots hold their space as skeletons).
-const AuthContext = createContext({ user: null, authEnabled: false, deviceMode: false, booting: false });
+const AuthContext = createContext({ user: null, authEnabled: false, deviceMode: false, booting: false, signedOut: false });
 
 export function useAuth() {
   return useContext(AuthContext);
@@ -74,6 +75,7 @@ export default function AuthGate({ surface = 'display', children }) {
   const [state, setState] = useState({ phase: 'loading', user: null, authEnabled: false, deviceMode: false });
   const [pairing, setPairing] = useState({ code: '', error: '' });
   const deviceModeRef = useRef(false);
+  const hadUserRef = useRef(false);   // the phone app: someone was signed in on this page before the session ended
 
   useEffect(() => {
     let cancelled = false;
@@ -119,10 +121,17 @@ export default function AuthGate({ surface = 'display', children }) {
     }
 
     async function check() {
-      const result = await fetchCurrentUser();
+      let result = await fetchCurrentUser();
       if (cancelled) return;
+      // The phone app (2026-12-13): "not signed in" may only mean the access token ran out while the phone was locked.
+      // The portal renews the session (services/session.js); only when that says there is none is the person signed out.
+      if (isPhone && result.status === 'unauthorized' && (await keepSession({ force: true })) === 'in') {
+        result = await fetchCurrentUser();
+        if (cancelled) return;
+      }
       if (result.status === 'ok') {
         deviceModeRef.current = false;
+        hadUserRef.current = true;
         setState({ phase: 'ready', user: result.user, authEnabled: result.authEnabled, deviceMode: false });
       } else if (result.status === 'unauthorized') {
         if (isDisplay) {
@@ -138,11 +147,15 @@ export default function AuthGate({ surface = 'display', children }) {
 
     check();
     const id = setInterval(check, 5 * 60_000);
+    // the phone app: back in the foreground (or every few minutes in front) the session is renewed, then looked at
+    // again, so a phone that was locked comes back signed in, and one that showed the sign-in card recovers by itself
+    const offForeground = isPhone ? onForeground(() => { keepSession().then(() => { if (!cancelled) check(); }); }) : null;
     return () => {
       cancelled = true;
       clearInterval(id);
+      offForeground?.();
     };
-  }, [isDisplay]);
+  }, [isDisplay, isPhone]);
 
   // Waiting for approval: poll fast; the token arrives in the state payload
   // exactly once, the moment someone approves us on the console.
@@ -260,14 +273,24 @@ export default function AuthGate({ surface = 'display', children }) {
         </div>
       );
     }
+    if (isPhone && hadUserRef.current) {
+      // The session ended while the app was open (2026-12-13): the app stays drawn, with what it last showed, and puts
+      // its signed-out sheet over it (phone/PhoneApp.jsx reads `signedOut`). Nothing is asked for a signed-out person:
+      // every read answers 401 until they sign in, and this gate looks again when the page comes back to the front.
+      return (
+        <AuthContext.Provider value={{ user: null, authEnabled: true, deviceMode: false, booting: false, signedOut: true }}>
+          {children}
+        </AuthContext.Provider>
+      );
+    }
     if (isPhone) {
       // the phone app's own sign-in card, in the phone's colours (src/phone/tokens.css is loaded by index.css for this
       // surface only through the phone chunk; here plain values so the card needs no chunk at all)
       return (
         <div data-phone-signed-out="" style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 16, padding: '24px', background: '#0d1015', color: '#eceef2', fontFamily: "'Public Sans', system-ui, sans-serif" }}>
-          <div style={{ fontSize: 22, fontWeight: 600 }}>Sign in to Clearway</div>
-          <div style={{ fontSize: 16, lineHeight: 1.5, color: '#c3c8d0' }}>Your session ended. Sign in again and you come back to this page.</div>
-          <a href={loginHref()} style={{ height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8, background: '#2563eb', color: '#ffffff', fontSize: 16, fontWeight: 600, textDecoration: 'none' }}>Go to sign in</a>
+          <div style={{ fontSize: 22, fontWeight: 600 }}>You were signed out</div>
+          <div style={{ fontSize: 16, lineHeight: 1.5, color: '#c3c8d0' }}>The session ended. Sign in and you come back to this page.</div>
+          <a href={loginHref()} data-phone-sign-in="" onClick={(e) => { e.preventDefault(); goSignIn(); }} style={{ height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8, background: '#2563eb', color: '#ffffff', fontSize: 16, fontWeight: 600, textDecoration: 'none' }}>Sign in</a>
         </div>
       );
     }

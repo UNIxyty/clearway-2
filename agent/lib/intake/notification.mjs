@@ -25,6 +25,7 @@ import { readPortal, lookupState } from "./providers/cnair.mjs";
 import { normalise, enforce } from "./extract.mjs";
 import { reviewFromExtraction } from "./review.mjs";
 import { checklistDefinitions } from "./leon-lookup.mjs";
+import { tripWords } from "./trip-number.mjs";
 import { handleCancellation, peekCancel, recordCancelAnswer, cancelDeadlines } from "./cancel.mjs";
 import { composeProcess, composeProcessAnswered, composeProcessExpired, composeProcessUnclear, composeReview, composeStopped, sendIntakeEmail, notifyTo, consoleBase } from "./notify.mjs";
 
@@ -344,7 +345,7 @@ export async function collect(requestId, { manual = false, actor = null } = {}) 
       const route = rv.legs.map((l, i) => { const f = Object.fromEntries(l.fields.map((y) => [y.key, y])); return i === 0 ? `${f.departure?.value} → ${f.arrival?.value}` : ` → ${f.arrival?.value}`; }).join("");
       const firstStd = rv.legs.map((l) => l.fields.find((f) => f.key === "std")?.utc).filter(Boolean).sort()[0] ?? null;
       let status = "needs_review", reason = "Awaiting review";
-      if (duplicate && !duplicate.error) { status = "needs_you"; reason = `Awaiting review · stopped: possible duplicate of ${duplicate.leonIds?.length ? `Leon ${duplicate.leonIds.join(", ")}` : (duplicate.ours ?? []).map((o) => o.reference).join(", ")}`; setStage(stages, "Review requested", "hold", `Stopped before review: matches ${duplicate.leonIds?.length ? `Leon flight${duplicate.leonIds.length === 1 ? "" : "s"} ${duplicate.leonIds.join(", ")}` : `request ${(duplicate.ours ?? []).map((o) => o.reference).join(", ")}`}. Nothing has been sent to Leon.`); }
+      if (duplicate && !duplicate.error) { status = "needs_you"; reason = `Awaiting review · stopped: possible duplicate of ${duplicate.leonIds?.length ? `Leon ${tripWords(duplicate.leonTrips)}` : (duplicate.ours ?? []).map((o) => o.reference).join(", ")}`; setStage(stages, "Review requested", "hold", `Stopped before review: matches ${duplicate.leonIds?.length ? `Leon ${tripWords(duplicate.leonTrips)}` : `request ${(duplicate.ours ?? []).map((o) => o.reference).join(", ")}`}. Nothing has been sent to Leon.`); }
       else if (duplicate?.error) { duplicate = null; }
       await patchRequest(r.id, { status, status_reason: reason, stages, review: rv, current_extraction_id: ex?.id ?? null, duplicate, duplicate_resolution: null, route, registration: res.record.registration ?? null, first_std: firstStd, legs_count: legsN });
       // Step 5: ops are told to come and confirm.

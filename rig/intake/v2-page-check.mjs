@@ -173,11 +173,12 @@ ok((await q('input[aria-label="Leg 2 STD"]').inputValue()) === "16:00" && await 
 await q('[role="tab"][data-leg-tab="1"]').click(); await sleep(300);
 ok(await q('[data-v2="aircraft-type-row"][data-source="leon"]').count() === 1 && /FROM LEON/.test(await text('[data-v2="aircraft-type-row"]')) && (await q('input[aria-label="Leg 1 Aircraft type"]').inputValue()) === "LJ60", "leg 1: no type in the request, so Leon's fleet gives it, marked FROM LEON, not an error");
 ok(await q('[data-v2="mtow-row"]').count() === 1, "the MTOW row is there");
-const ft = q('select[aria-label="Leg 1 Flight type"]');
-ok((await ft.inputValue()) === "Private · G" && /AGENT.S PICK/.test(await text('[data-v2="flight-type-row"]')), "the flight type is the agent's pick, in a dropdown", await ft.inputValue());
-await ft.selectOption("Ferry / positioning · X"); await sleep(600); await settled();
-ok((await ft.inputValue()) === "Ferry / positioning · X" && /EDITED/.test(await text('[data-v2="flight-type-row"]')), "a person changes the flight type, and it is marked EDITED");
-await ft.selectOption("Private · G"); await sleep(600);
+const ft = q('[data-v2="flight-type"]'); const ftValue = () => ft.getAttribute("data-value");
+const ftPick = async (v) => { await ft.getByRole("button").click(); await ft.getByRole("option", { name: v, exact: true }).click(); };
+ok((await ftValue()) === "Private · G" && /AGENT.S PICK/.test(await text('[data-v2="flight-type-row"]')), "the flight type is the agent's pick, in a dropdown", await ftValue());
+await ftPick("Ferry / positioning · X"); await sleep(600); await settled();
+ok((await ftValue()) === "Ferry / positioning · X" && /EDITED/.test(await text('[data-v2="flight-type-row"]')), "a person changes the flight type, and it is marked EDITED");
+await ftPick("Private · G"); await sleep(600);
 const mt = q('input[aria-label="Leg 1 MTOW"]'); ok((await mt.inputValue()) === "20,200 kg" && /FROM LEON/.test(await text('[data-v2="mtow-row"]')), "no weight in the request: Leon's, in kilograms, marked FROM LEON", await mt.inputValue());
 await mt.fill("20,200 lb"); await mt.press("Enter"); await sleep(700); await settled();
 const mw = await text('[data-v2="aircraft-mismatch"][data-field="mtow"]');
@@ -211,7 +212,7 @@ await page.locator('[role="dialog"][aria-label="Add service"] input').fill("zzzz
 ok(nAll >= 3 && await q('[data-v2="add-options"] [role="option"]').count() === 0 && /Only Leon.s own services/.test(await text('[role="dialog"][aria-label="Add service"]')), "Add service searches Leon's list and takes nothing else", `${nAll} offered`);
 await page.screenshot({ path: `${OUT}/intake-v2-add-service.png` }); await page.keyboard.press("Escape"); await sleep(200);
 const crewRow = q('[data-v2="person-row"][data-kind="crew"]');
-ok((await crewRow.getAttribute("data-decision")) === "same_person" && await crewRow.locator('[data-v2="crew-position"]').count() === 1 && /CPT/.test(await crewRow.locator('[data-v2="crew-position"] option:checked').innerText()), "the PIC is matched with Leon's crew member and has a position, which can be changed", await text('[data-v2="person-row"][data-kind="crew"] [data-v2="person-result"]'));
+ok((await crewRow.getAttribute("data-decision")) === "same_person" && await crewRow.locator('[data-v2="crew-position"]').count() === 1 && /CPT/.test(await crewRow.locator('[data-v2="crew-position"] button').innerText()), "the PIC is matched with Leon's crew member and has a position, which can be changed", await text('[data-v2="person-row"][data-kind="crew"] [data-v2="person-result"]'));
 ok(await crewRow.locator('[data-v2="add-new"]').count() === 0 && /cannot be added from here/.test(await crewRow.locator('[data-v2="add-new-why"]').innerText().catch(() => "")), "new crew is not offered while Leon's role is not set up, and the page says why", await crewRow.locator('[data-v2="add-new-why"]').innerText().catch(() => "none"));
 const pax = q('[data-v2="person-row"][data-kind="pax"]');
 ok((await pax.getAttribute("data-decision")) === "choose" && await pax.locator('[data-v2="candidate"]').count() === contactsBefore && await pax.locator('[aria-checked="true"]').count() === 0, "Leon holds this passenger more than once: every record is listed and none is picked for the person", `${contactsBefore} records`);
@@ -338,7 +339,7 @@ if (!ON) {
   const ur = (await q('[data-v2="update-row"]').allInnerTexts()).map((x) => x.replace(/\s+/g, " "));
   ok(ur.some((x) => /STD/.test(x) && /08:30/.test(x) && /09:30/.test(x)) && /No new flights will be created/.test(await text('[data-v2="dup-update"]')), "the update lists every change, Leon's value then the new one", ur.join(" | "));
   await page.screenshot({ path: `${OUT}/intake-v2-update.png` });
-  const tick = q('[data-v2="remove-other-crew"] input'); ok(await tick.count() === 1 && !(await tick.isChecked()), "crew someone else put on the flight stay: taking them off is a tick of its own, off by default", `${await text('[data-v2="stays"]')} · rows ${ur.join(" | ").slice(-260)} · bar ${(await bar()).slice(0, 260)}`);
+  const tick = q('[data-v2="remove-other-crew"] [role="checkbox"]'); ok(await tick.count() === 1 && (await tick.getAttribute("aria-checked")) === "false", "crew someone else put on the flight stay: taking them off is a tick of its own, off by default", `${await text('[data-v2="stays"]')} · rows ${ur.join(" | ").slice(-260)} · bar ${(await bar()).slice(0, 260)}`);
   await q('[data-v2="review"]').click(); await q('[data-v2="check-said"]').click(); await page.waitForSelector('[data-v2="update-summary"]').catch(() => {}); await sleep(800);
   ok(/Nothing is sent until you press Send update to Leon/.test(await text('[data-v2="update-summary"]')), "the update has its own final summary");
   const same = (await mock("flights")).find((f) => f.flightNid === before.flightNid); ok(same.startTimeUTC === before.startTimeUTC, "up to here the flight in Leon is unchanged");

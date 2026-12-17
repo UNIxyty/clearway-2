@@ -40,18 +40,19 @@ await page.screenshot({ path: `${OUT}/flow-1-conflict.png`, fullPage: true });
 for (let i = 0; i < 4 && (await page.getByRole("button", { name: /Use the email/i }).count()) > 0; i += 1) { await page.getByRole("button", { name: /Use the email/i }).first().click(); await page.waitForTimeout(2000); }
 ok((await page.getByText(/Chose the email body/).count()) > 0, "conflict resolved, row marked EDITED with who");
 await page.locator('[role="tab"][data-leg-tab="1"]').first().click(); await page.waitForTimeout(600);
-await page.getByRole("button", { name: /Show personal data/i }).first().click(); await page.waitForTimeout(300);
-await page.getByRole("button", { name: /Show for 30 s/i }).first().click(); await page.waitForTimeout(1500);
+await page.locator('[data-v2="show-pii"]').first().click(); await page.waitForTimeout(1800);
 const shown = await page.evaluate(() => /XX000000\d/.test(document.body.innerText));
 ok(shown, "reveal shows the values (after the logged warning)");
 await page.screenshot({ path: `${OUT}/flow-2-revealed.png`, fullPage: true });
-await page.getByRole("button", { name: /Hide now/i }).first().click(); await page.waitForTimeout(500);
+ok((await page.getByText(/logged under your name/).count()) > 0, "the page says the reveal is logged under your name");
+await page.locator('[data-v2="show-pii"]').first().click(); await page.waitForTimeout(500);
 ok(!(await page.evaluate(() => /XX000000\d/.test(document.body.innerText))), "Hide now masks them again");
 const audits = await db("agent_audit_log?select=kind&kind=eq.intake.personal_revealed"); ok(audits.length >= 1, "reveal is in the audit log", `${audits.length} row(s)`);
 // Since 2026-10-20 the confirm bar offers "Read the original email first" until the email was read in this session
 // (lib/intake-email-read.ts): open the drawer, let the body load, close it.
-async function readEmail() { await page.getByRole("button", { name: /^Original email/i }).first().click(); await page.waitForTimeout(1500); await page.keyboard.press("Escape"); await page.waitForTimeout(400); }
-ok((await page.getByRole("button", { name: /Read the original email first/i }).count()) === 1 && (await page.getByRole("button", { name: /Review and (create|send)/i }).count()) === 0, "confirm bar: before the email is read, the only action is Read the original email first");
+async function readEmail() { const w = page.waitForEvent("popup", { timeout: 10000 }).catch(() => null); await page.getByRole("button", { name: /^Original email/i }).first().click(); const win = await w; await win?.waitForSelector('[data-v2="email-window"]').catch(() => {}); await page.waitForTimeout(2500); await win?.close(); await page.bringToFront(); await page.waitForTimeout(600); }
+await page.locator('[data-v2="review"]').click(); await page.waitForTimeout(500);
+ok(await page.locator('[data-v2="check-email"]').count() === 1, "before the email is read, Review and create asks for it first"); await page.keyboard.press("Escape"); await page.waitForTimeout(300);
 await readEmail();
 const openBtn = page.getByRole("button", { name: /Review and create in Leon|Review and send to Leon/i }).first();
 ok(await openBtn.isEnabled(), "confirm bar enabled once nothing blocks");

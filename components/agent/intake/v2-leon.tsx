@@ -11,6 +11,7 @@ import { Icon, hmZ } from "../ui/primitives";
 import { ApiError, intakeApi, type CatalogueService, type Leg, type People, type Person, type RequestDetail, type Service, type SvcChoice, type SvcItem, type V2Catalogue, type V2Change, type V2Match, type V2Matches, type V2People, type V2Person, type V2Position, type V2ResultLeg, type V2Services, type V2State } from "./api";
 import { errText, fieldOf, legNo, plural, sourceLabel, tripWord } from "./intake-shared";
 import type { Apply } from "./intake-fields";
+import { Checkbox, Select } from "./controls";
 import { Btn, HEADROW, MONO, Popup, SECTION, Seg, TITLE, Word } from "./v2-ui";
 import { cw } from "@/lib/portal-tokens";
 
@@ -318,7 +319,7 @@ function NewCrew({ positions, adep, current, onCancel, onSave }: { positions: V2
     <div data-v2="new-crew" role="group" aria-label="New crew member in Leon" style={{ margin: "4px 0 8px 32px", padding: 12, border: `1px solid ${cw.border}`, borderRadius: 8, background: cw.bgSurface, display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
       <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>Code<input className="ag-focus" aria-label="Crew code" value={trigram} maxLength={4} onChange={(e) => setTrigram(e.target.value)} style={box} /></label>
       <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>Home base<input className="ag-focus" aria-label="Home base airport" value={homebase} maxLength={4} onChange={(e) => setHomebase(e.target.value)} style={box} /></label>
-      <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>Position<select className="ag-focus" aria-label="Position of the new crew member" value={pos} onChange={(e) => setPos(e.target.value)} style={SELECT}><option value="">Choose</option>{positions.map((p) => <option key={p.posNid} value={p.posNid}>{p.name}</option>)}</select></label>
+      <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>Position<Select aria-label="Position of the new crew member" value={pos} width={150} onChange={setPos} options={[{ value: "", label: "Choose" }, ...positions.map((p) => ({ value: String(p.posNid), label: p.name }))]} /></label>
       <Btn onClick={onCancel} disabled={busy}>Cancel</Btn>
       <Btn variant="primary" busy={busy} disabled={!ok} title={ok ? undefined : "Leon needs a code (2 to 4 letters), a home base and a position"} onClick={async () => { setBusy(true); await onSave({ trigram: trigram.trim().toUpperCase(), homebase: homebase.trim().toUpperCase(), posNid: Number(pos) }); setBusy(false); }}>Add as new crew</Btn>
       <span style={{ flexBasis: "100%", color: cw.textMuted, lineHeight: 1.5 }}>This makes a new user account in Leon, without access to Leon and without an e-mail to the person.</span>
@@ -371,9 +372,8 @@ function PersonRow({ r, n, kind, m, shown, loading, editable, choose, positions,
         {m && crew && adding && editable && <NewCrew positions={positions} adep={adep} current={m.position ?? null} onCancel={() => setAdding(false)} onSave={async (v) => { await choose(m, { addNew: true, ...v }); setAdding(false); }} />}
         {m && linked && positions.length > 0 && (
           <label style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0 4px 32px", color: cw.textBody }}>Position
-            <select data-v2="crew-position" aria-label={`Position, crew ${n}`} className="ag-focus" disabled={!editable} value={m.position?.posNid ?? ""} onChange={(e) => { if (e.target.value) void choose(m, { use: sel as string, posNid: Number(e.target.value) }); }} style={{ ...SELECT, borderColor: m.position ? cw.borderControl : cw.warning }}>
-              {!m.position && <option value="">Choose</option>}{positions.map((p) => <option key={p.posNid} value={p.posNid}>{p.name}</option>)}
-            </select>
+            <span data-v2="crew-position" data-value={m.position?.posNid ?? ""}><Select aria-label={`Position, crew ${n}`} disabled={!editable} width={150} value={String(m.position?.posNid ?? "")} active={!m.position}
+              onChange={(v) => { if (v) void choose(m, { use: sel as string, posNid: Number(v) }); }} options={[...(m.position ? [] : [{ value: "", label: "Choose" }]), ...positions.map((p) => ({ value: String(p.posNid), label: p.name }))]} /></span>
           </label>
         )}
         {m && m.addNew.optional && (
@@ -446,10 +446,7 @@ export function AlreadyInLeon({ detail, apply, matches, updating, setUpdating }:
           <div key={`s${l.legIndex}`} data-v2="stays" style={{ padding: "8px 16px", borderTop: `1px solid ${cw.divider}`, background: cw.bgSunken, display: "flex", flexDirection: "column", gap: 4 }}>
             {stays.map((x) => <span key={x.label} style={{ color: cw.textBody }}><span style={{ fontWeight: 600 }}>Leg {l.legIndex + 1}: {x.label} stays in Leon.</span> {x.why}</span>)}
             {(others > 0 || l.removeOtherCrew) && (
-              <label data-v2="remove-other-crew" style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer", color: cw.textBody, lineHeight: 1.5 }}>
-                <input type="checkbox" className="ag-focus" checked={!!l.removeOtherCrew} onChange={(e) => setUpdating({ legs: updating.legs.map((y) => (y.legIndex === l.legIndex ? { ...y, removeOtherCrew: e.target.checked } : y)) })} style={{ width: 16, height: 16, marginTop: 2 }} />
-                <span><span style={{ fontWeight: 600 }}>Leg {l.legIndex + 1}: also take off the {others ? `${plural(others, "crew member")} ` : "crew "}someone else put on this flight.</span> They are not in this request, and the agent did not assign them. Left alone unless you tick this.</span>
-              </label>
+              <div data-v2="remove-other-crew" style={{ color: cw.textBody, lineHeight: 1.5 }}><Checkbox checked={!!l.removeOtherCrew} onChange={(v) => setUpdating({ legs: updating.legs.map((y) => (y.legIndex === l.legIndex ? { ...y, removeOtherCrew: v } : y)) })}><span><span style={{ fontWeight: 600 }}>Leg {l.legIndex + 1}: also take off the {others ? `${plural(others, "crew member")} ` : "crew "}someone else put on this flight.</span> They are not in this request, and the agent did not assign them. Left alone unless you tick this.</span></Checkbox></div>
             )}
           </div>) : null; })}
         <div style={{ padding: "12px 16px", borderTop: `1px solid ${cw.divider}`, color: cw.textMuted }}>{rows.length === 0 ? "Nothing differs: Leon already has these values." : "Every other field is the same in Leon and stays unchanged."} The chosen services and permits of these legs go too.{rows.some((r) => r.kind === "people") ? "" : " Crew and passengers stay as they are in Leon."}</div>

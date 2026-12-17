@@ -127,10 +127,10 @@ run intake/e2e-classify $E rig/intake/e2e-classify.mjs
 run intake/e2e-unread $E rig/intake/e2e-unread.mjs   # leaves an envelope-only message; e2e-cancel truncates before the browser checks
 run intake/e2e-cancel $E rig/intake/e2e-cancel.mjs
 run intake/browser-cancel $E rig/intake/browser-cancel.mjs
-run intake/browser-flows $E rig/intake/browser-flows.mjs
-run intake/e2e-people $E rig/intake/e2e-people.mjs
+run intake/browser-flows bash rig/intake/v2-off.sh rig/intake/browser-flows.mjs
+run intake/e2e-people bash rig/intake/v2-off.sh rig/intake/e2e-people.mjs
 rig/signin-agent.sh >> $LOG 2>&1
-run intake/browser-people $E rig/intake/browser-people.mjs
+run intake/browser-people bash rig/intake/v2-off.sh rig/intake/browser-people.mjs
 run intake/browser-check $E rig/intake/browser-check.mjs
 run intake/browser-edits $E rig/intake/browser-edits.mjs   # its own CIMOG1 request: the newest, or one it delivers (2026-11-09)
 

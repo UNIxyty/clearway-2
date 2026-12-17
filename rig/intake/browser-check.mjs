@@ -60,9 +60,9 @@ async function scanPersonal(page, label) {
   await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
   await page.keyboard.press("j"); await page.keyboard.press("Enter"); await page.waitForTimeout(1500);
   await page.screenshot({ path: `${OUT}/intake-expanded-keyboard.png`, fullPage: true });
-  const expanded = await page.locator("text=Pipeline").count(); ok(expanded > 0, "keyboard: j + Enter expands a request (pipeline visible)");
-  await page.keyboard.press("o"); await page.waitForTimeout(800);
-  const drawer = await page.locator('[role="dialog"]').count(); ok(drawer > 0, "keyboard: o opens the original-email drawer");
+  const expanded = await page.locator('[data-v2="request"]').count(); ok(expanded > 0, "keyboard: j + Enter expands a request");
+  const popped = page.waitForEvent("popup", { timeout: 8000 }).catch(() => null); await page.keyboard.press("o"); const win = await popped; await page.waitForTimeout(800);
+  ok(!!win && /\/agent\/intake\/email\//.test(win.url()), "keyboard: o opens the original email in its own window", win ? "" : "no window"); await win?.close();
   await page.screenshot({ path: `${OUT}/intake-drawer.png` });
   await page.keyboard.press("Escape"); await page.waitForTimeout(400);
   ok((await page.locator('[role="dialog"]').count()) === 0, "keyboard: Esc closes the drawer");

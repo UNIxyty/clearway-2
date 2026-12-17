@@ -83,7 +83,7 @@ for (const [page, route] of visits) {
     const KNOB = getComputedStyle(kp).backgroundColor; kp.remove();
     const isKnob = (e) => { const r = e.getBoundingClientRect(); return r.width <= 28 && r.height <= 28 && getComputedStyle(e).backgroundColor === KNOB; };
     const onInk = (e) => { for (let a = e; a && a !== document.body; a = a.parentElement) { if (getComputedStyle(a).backgroundColor === INK) return true; } return false; };
-    const skip = (e) => e.closest('.cw-page, .cw-canvas, .cw-thumb-rail, img, video, canvas, svg, iframe, object') || (e.closest("[data-theme]") && e.closest("[data-theme]") !== document.documentElement) || onInk(e) || isKnob(e);
+    const skip = (e) => e.closest('[data-paper], .cw-page, .cw-canvas, .cw-thumb-rail, img, video, canvas, svg, iframe, object') || (e.closest("[data-theme]") && e.closest("[data-theme]") !== document.documentElement) || onInk(e) || isKnob(e);
     const label = (e) => `<${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ""} class="${String(e.className).slice(0, 70)}"> “${(e.innerText || e.textContent || "").trim().replace(/\s+/g, " ").slice(0, 36)}”`;
     const theme = document.documentElement.getAttribute("data-theme");
     const found = { surfaces: [], borders: [], text: [] };

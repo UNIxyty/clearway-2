@@ -404,7 +404,7 @@ function Actions({ detail, closed, apply, reprocess, reprocessing, lookupNow, an
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
         {scheduled && r.status === "collecting" && <Btn icon="search" disabled={looking} onClick={() => { setLooking(true); void lookupNow().finally(() => setLooking(false)); }}>{looking ? "Looking up…" : "Look up now"}</Btn>}
         {!scheduled && !anyInLeon && <Btn icon="rotate-cw" disabled={reprocessing !== null} onClick={() => setAsk("reextract")}>Re-extract</Btn>}
-        <Btn icon="check-check" onClick={() => setAsk("handled_manually")}>Mark handled manually</Btn>
+        <Btn icon="list-checks" onClick={() => setAsk("handled_manually")}>Mark handled manually</Btn>
         {!anyInLeon && <Btn variant="danger-text" onClick={() => setAsk("cancelled")}>Cancel request</Btn>}
       </div>
       {q && (

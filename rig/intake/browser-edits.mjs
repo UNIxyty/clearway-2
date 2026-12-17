@@ -31,7 +31,7 @@ const b = await chromium.launch(); const page = await (await b.newContext({ view
 const errors = []; page.on("pageerror", (e) => errors.push(e.message)); page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
 await page.goto(`http://127.0.0.1:3999/agent/intake?r=${rid}`, { waitUntil: "load" }); await page.waitForTimeout(3500);
 // 1. Service decision latency.
-const gname = await page.getByRole("radiogroup").first().getAttribute("aria-label");
+const gname = await page.getByRole("radiogroup", { name: /^Decision, / }).first().getAttribute("aria-label");
 const target = page.getByRole("radiogroup", { name: gname }).getByRole("radio", { checked: false }).first();
 const label = (await target.textContent())?.trim();
 await target.click({ trial: true });
@@ -46,6 +46,7 @@ await page.waitForTimeout(1500);
 await page.reload({ waitUntil: "load" }); await page.waitForTimeout(3500);
 ok((await page.getByRole("radiogroup", { name: gname }).getByRole("radio", { name: label }).getAttribute("aria-checked")) === "true", "the decision was saved (still chosen after reload)");
 // 2. Add a crew member by hand.
+await page.locator('[data-v2="edit-people"]').first().click();
 await page.getByRole("button", { name: "Add crew member" }).first().click();
 const form = page.getByRole("group", { name: /Add crew member/ });
 await form.getByLabel("Role").fill("PIC"); await form.getByLabel("Name").fill("Test Pilot");
@@ -63,6 +64,7 @@ const aud = await db("agent_audit_log?select=detail&kind=eq.intake.person_added&
 ok(!!aud[0] && !/Test Pilot|ZZ1234567|1970/.test(JSON.stringify(aud[0])), "audit row written, with no values");
 await page.reload({ waitUntil: "load" }); await page.waitForTimeout(3500);
 ok((await page.getByText("Test Pilot").count()) > 0, "still there after reload");
+await page.locator('[data-v2="edit-people"]').first().click(); await page.waitForTimeout(300);
 await page.getByRole("button", { name: /Remove Test Pilot/ }).click(); await page.waitForTimeout(2000);
 ok((await page.getByText("Test Pilot").count()) === 0, "removed again");
 ok(errors.length === 0, "console clean", errors.slice(0, 2).join(" | "));

@@ -61,7 +61,7 @@ export default function EmailWindow({ id }: { id: string }) {
           <span style={{ color: cw.textMuted }}>Subject</span><span data-sender-text style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{r.subject ?? "(no subject)"}</span><span />
         </div>
       )}
-      <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: cw.paper, color: cw.paperInk }}>
+      <div data-paper="" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: cw.paper, color: cw.paperInk }}>
         {error ? <div role="alert" style={{ padding: 24, color: cw.dangerText }}>The email could not be opened: {error}</div>
           : !body ? <div style={{ padding: 24, color: cw.textMuted }}>Opening the email…</div>
           : body.purged ? <div style={{ padding: 24, color: cw.textMuted }}>The email body and its attachments were removed by retention{detail ? ` (${detail.retention.days} days)` : ""}.</div>
@@ -78,7 +78,7 @@ export default function EmailWindow({ id }: { id: string }) {
         {atts.map((a) => a.url ? (
           <a key={a.id ?? a.name} href={a.url} target="_blank" rel="noopener noreferrer" className="ag-focus" style={{ height: 36, padding: "0 12px", borderRadius: 8, border: `1px solid ${cw.borderControl}`, display: "inline-flex", alignItems: "center", gap: 8, textDecoration: "none", color: cw.text }}><Icon name="paperclip" size={16} color={cw.textMuted} /><span style={{ fontFamily: MONO, fontWeight: 500 }}>{a.name}</span></a>
         ) : (
-          <span key={a.id ?? a.name} title={a.locked ?? "Not available"} style={{ height: 36, padding: "0 12px", borderRadius: 8, border: `1px dashed ${cw.borderControl}`, display: "inline-flex", alignItems: "center", gap: 8, color: cw.textMuted }}><Icon name="paperclip" size={16} color={cw.textMuted} /><span style={{ fontFamily: MONO, fontWeight: 500 }}>{a.name}</span></span>
+          <span key={a.id ?? a.name} style={{ minHeight: 36, padding: "0 12px", borderRadius: 8, border: `1px dashed ${cw.borderControl}`, display: "inline-flex", alignItems: "center", gap: 8, color: cw.textMuted }}><Icon name="paperclip" size={16} color={cw.textMuted} /><span style={{ fontFamily: MONO, fontWeight: 500 }}>{a.name}</span><span>· {a.locked ?? "Not available"}</span></span>
         ))}
         {atts.some((a) => a.personal) && <span style={{ flexBasis: "100%", color: cw.textMuted }}>Attachments with personal data open in a new tab, and opening one is logged.</span>}
       </div>

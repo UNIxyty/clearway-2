@@ -47,6 +47,7 @@ await open("RIGPAX16", "loaded", async (page, text) => {
 });
 await open("RIGPAX19", "split-and-warning", async (page, text) => {
   ok(/Passenger 3: the existing contact in Leon differs from the request in date of birth\. It was reused and not changed/.test(text), "the reused contact's difference is a warning (field name only), and it says the contact was not changed");
+  await page.locator('[data-v2="edit-people"]').first().click();   // the editor is behind "Add or correct people by hand"
   const table = page.locator('[role="table"][aria-label="Passengers, leg 1"]').first();
   await table.scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
   await page.screenshot({ path: `${OUT}/people-split.png` });
@@ -84,6 +85,7 @@ await open("RIGPAX20", "unknown", async (page, text) => {
     const page = await ctx.newPage();
     await page.goto(`${SIGNED}/agent/intake?r=${id}`, { waitUntil: "load" });
     // a page that does not show the passengers says what it shows instead, rather than a bare timeout (2026-11-08)
+    await page.locator('[data-v2="edit-people"]').first().click({ timeout: 30000 }).catch(() => {});
     if (!(await page.waitForSelector('section[aria-label^="Passengers, leg"]', { timeout: 30000 }).then(() => true, () => false))) {
       await page.screenshot({ path: `rig/.scratch/shots/people-no-passengers-${who}.png`, fullPage: true });
       ok(false, `${who}: the request's passenger sections appear`, `${page.url().replace(SIGNED, "")} · ${(await page.locator("main").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300)}`);

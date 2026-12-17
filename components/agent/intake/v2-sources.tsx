@@ -75,7 +75,7 @@ export function SourcesSection({ detail, closed, apply, reprocess, reprocessing,
             <div data-v2="source-row" data-source={key} data-state={st} style={{ display: "grid", gridTemplateColumns: GRID, columnGap: 16, alignItems: "center", minHeight: 56, padding: "8px 16px", borderTop: `1px solid ${cw.divider}`, background: st === "main" ? cw.bgSelected : "transparent" }}>
               <Icon name={bad ? "file-x" : "file-text"} size={20} color={bad ? cw.dangerText : cw.textMuted} />
               <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-                <span style={{ fontFamily: MONO, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={a.name}>{a.name}</span>
+                <span style={{ fontFamily: MONO, fontWeight: 500, overflowWrap: "anywhere" }}>{a.name}</span>
                 <span style={{ color: cw.textMuted }}>{sub}{a.role === "request" && st !== "main" ? " · the agent read the request from this file" : ""}</span>
               </div>
               <div style={{ display: "flex", alignItems: "center" }}>

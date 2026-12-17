@@ -8,7 +8,7 @@
 
 import { useState } from "react";
 import { hmZ } from "../ui/primitives";
-import { TextInput } from "./controls";
+import { Select, TextInput } from "./controls";
 import type { AircraftCheck, Leg, V2Page } from "./api";
 import { FGRID, FieldRow, type Apply } from "./intake-fields";
 import { fieldOf } from "./intake-shared";
@@ -30,13 +30,10 @@ export function FlightTypeRow({ leg, v2, editable, apply }: { leg: Leg; v2: V2Pa
   return (
     <div data-v2="flight-type-row" style={ROW}>
       <span style={LABEL}>Flight type</span>
-      <div style={{ height: 36, borderRadius: 8, border: `1px solid ${value ? cw.borderControl : cw.warning}`, background: cw.bgSurface, display: "flex", alignItems: "center", padding: "0 12px", opacity: busy ? 0.6 : 1 }}>
-        <select aria-label={`Leg ${leg.index + 1} Flight type`} value={value} disabled={!editable || busy} className="ag-focus"
-          onChange={async (e) => { setBusy(true); await apply({ op: "flight_type", leg: leg.index, value: e.target.value }); setBusy(false); }}
-          style={{ flex: 1, minWidth: 0, height: 34, border: "none", background: "transparent", padding: 0, font: "inherit", fontWeight: 500, color: cw.text, cursor: editable ? "pointer" : "default", outline: "none" }}>
-          {!value && <option value="">Choose the flight type</option>}
-          {opts.map((o) => <option key={o} value={o}>{o}</option>)}
-        </select>
+      <div data-v2="flight-type" data-value={value} style={{ display: "flex", alignItems: "center", opacity: busy ? 0.6 : 1 }}>
+        <Select aria-label={`Leg ${leg.index + 1} Flight type`} value={value} disabled={!editable || busy} width={230}
+          options={[...(value ? [] : [{ value: "", label: "Choose the flight type" }]), ...opts.map((o) => ({ value: o, label: o }))]}
+          onChange={async (v) => { if (!v || v === value) return; setBusy(true); await apply({ op: "flight_type", leg: leg.index, value: v }); setBusy(false); }} />
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
         <span style={{ fontFamily: MONO, color: cw.textMuted, overflowWrap: "anywhere" }}>{ft?.said ?? ft?.raw ?? "—"}</span>

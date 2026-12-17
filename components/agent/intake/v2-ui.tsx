@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "../ui/primitives";
+import { Tooltip } from "./controls";
 import { cw } from "@/lib/portal-tokens";
 
 export const MONO = "'IBM Plex Mono', ui-monospace, monospace";
@@ -23,12 +24,14 @@ export function Btn({ children, onClick, icon, iconAfter, variant = "secondary",
     : variant === "dashed" ? { background: "transparent", borderStyle: "dashed", borderColor: cw.borderStrong, color: cw.textBody }
     : { background: cw.bgSurface, borderColor: cw.borderControl, color: cw.text };
   const ic = variant === "primary" ? (off ? cw.textMuted : cw.textOnPrimary) : variant === "danger-text" ? cw.dangerText : cw.textMuted;
-  return (
-    <button type="button" className={`ag-focus v2-btn v2-btn-${variant}`} onClick={off ? undefined : onClick} disabled={off} aria-busy={busy || undefined} aria-expanded={ariaExpanded} aria-haspopup={ariaHaspopup} title={title} autoFocus={autoFocus} data-v2={rest["data-v2"]}
+  const button = (described?: string) => (
+    <button type="button" aria-describedby={described} className={`ag-focus v2-btn v2-btn-${variant}`} onClick={off ? undefined : onClick} disabled={off} aria-busy={busy || undefined} aria-expanded={ariaExpanded} aria-haspopup={ariaHaspopup} autoFocus={autoFocus} data-v2={rest["data-v2"]}
       style={{ fontFamily: "inherit", height: 36, padding: variant === "primary" ? "0 16px" : "0 12px", borderRadius: 8, borderWidth: 1, borderStyle: "solid", display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600, cursor: off ? "not-allowed" : "pointer", whiteSpace: "nowrap", opacity: off && variant !== "primary" ? 0.6 : 1, ...look, ...style }}>
       {icon && <Icon name={icon} size={16} color={ic} />}{children}{iconAfter && <Icon name={iconAfter} size={16} color={ic} />}
     </button>
   );
+  // why a button is off, in our own tip (never a native title: it hides from touch and keyboard)
+  return title ? <Tooltip label={title}>{(h) => <span onMouseEnter={h.onMouseEnter} onMouseLeave={h.onMouseLeave} onFocus={h.onFocus} onBlur={h.onBlur} style={{ display: "inline-flex" }}>{button(h["aria-describedby"])}</span>}</Tooltip> : button();
 }
 
 /** A segmented choice, 36 px: Provide · To confirm · Decline, ADEP · ADES, Landing · Overflight. */

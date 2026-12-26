@@ -39,6 +39,12 @@ export async function check({ base, accounts: [client, unknown, user], ok }) {
   const retired = []; for (const p of ["/api/notam-check/today", "/api/timeline/limitations", "/api/limitations", "/api/important", "/api/caa"]) retired.push([p, (await call(`/digital-wall${p}`, "GET", client)).st]);
   ok(retired.every(([, st]) => st === 404), "wall: the five ops-only reads (Limitations ×2, Important, CAA, NOTAM check) answer 404 to the client", retired.map(([p, st]) => `${p} ${st}`).join(" · "));
   ok(INV.services.find((s) => s.name === "wall").walk.filter((e) => e.clientMay && /^\/api\/(notam-check|timeline\/limitations|limitations|important|caa)(\/|$)/.test(e.path)).length === 0, "wall: the inventory marks none of them a client's read (gate-inventory.json is today's)");
+  // Airport search (2026-12-26): exactly three wall reads are behind the client's Airport search switch; the client here
+  // holds it, so they are walked in client-pages-walk (with a second client that does not). Nothing else opened with it.
+  const behind = Object.entries(INV.clientReads ?? {}).filter(([, sw]) => sw === "airports").map(([p]) => p).sort();
+  ok(JSON.stringify(behind) === JSON.stringify(["/api/aip-pdf", "/api/airport-info", "/api/airport-lookup"]), "wall: the reads behind the Airport search switch are exactly the search, the airport and its AD 2 PDF", behind.join(", "));
+  const beyond = []; for (const [m, p] of [["POST", "/api/aip/send"], ["GET", "/api/fleet"], ["GET", "/api/airports/search?q=EVRA"], ["GET", "/api/alerts/rules"], ["POST", "/api/airport-info?icao=EVRA"], ["GET", "/api/airport-info/EVRA"]]) beyond.push([`${m} ${p}`, (await call(`/digital-wall${p}`, m, client)).st]);
+  ok(beyond.every(([, st]) => REFUSED.has(st)), "wall: with Airport search on, sending an AIP, the fleet, the old airport search, the alert rules and a write to the airport read stay refused", beyond.filter(([, st]) => !REFUSED.has(st)).map(([p, st]) => `${p} ${st}`).join(" · "));
   const board = await call("/digital-wall/api/timeline/flights?allOperators=true", "GET", client);
   ok(board.st === 200, "wall: the client's own flight board answers (scoped to nothing here)", board.st);
 

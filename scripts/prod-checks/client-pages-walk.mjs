@@ -5,11 +5,14 @@
 // nothing, so its flight list is empty by design: the pages with flights on them are the rig's (rig/client-ui-check.mjs).
 import { readFileSync } from "node:fs";
 import path from "node:path";
-export const ROLES = ["client"];
+// two clients since 2026-12-26: the first holds every switch; the second every switch but Airport search, so the walk
+// proves the airport reads are 404 without it
+export const ROLES = ["client", "client"];
 const INV = JSON.parse(readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "gate-inventory.json"), "utf8"));
 export const CLIENT_SWITCHES = INV.clientSwitches;
+export const CLIENT_SWITCHES_FOR = (index) => (index === 1 ? INV.clientSwitches.filter((k) => k !== "airports") : INV.clientSwitches);
 
-export async function check({ base, accounts: [client], ok }) {
+export async function check({ base, accounts: [client, plain], ok }) {
   const ask = async (p, { who = null, method = "GET", body } = {}) => {
     const r = await fetch(`${base}${p}`, { method, redirect: "manual", headers: { ...(who ? { cookie: who.cookie } : {}), "content-type": "application/json" }, body, signal: AbortSignal.timeout(30000) }).catch(() => null);
     if (!r) return { st: 0, to: "", text: "" };
@@ -32,7 +35,7 @@ export async function check({ base, accounts: [client], ok }) {
   const home = await ask("/client", { who: client });
   const menu = (/data-menu="([^"]*)"/.exec(home.text)?.[1] ?? "").split(" ").filter(Boolean);
   ok(home.st === 200 && /data-client-shell/.test(home.text) && !/data-cw-sidebar/.test(home.text), "client: Timeline opens in the client shell, with no staff shell", home.st);
-  ok(JSON.stringify(menu) === JSON.stringify(["/client", "/client/flights", "/client/account", "/client/settings"]) && /data-client-frame/.test(home.text), "client: the menu is Timeline, Flights, Account, Settings, and the page carries the wall's client frame", menu.join(" "));
+  ok(JSON.stringify(menu) === JSON.stringify(["/client", "/client/flights", "/client/airports", "/client/account", "/client/settings"]) && /data-client-frame/.test(home.text), "client: the menu is Timeline, Flights, Airports (the Airport search switch is on), Account, Settings, and the page carries the wall's client frame", menu.join(" "));
   // the frame's own document, and the wall reads it makes (their scope only; this check account's scope matches nothing)
   const frameDoc = await ask("/digital-wall/timeline/?in=client&page=timeline", { who: client });
   ok(frameDoc.st === 200 && /<div id="root">/.test(frameDoc.text), "client: the wall's client surface answers the frame", frameDoc.st);
@@ -40,7 +43,7 @@ export async function check({ base, accounts: [client], ok }) {
   ok(prefs.st === 200 && prefsJson.ok === true && prefsJson.prefs && "start" in prefsJson.prefs, "client: their view preferences answer (start page, hidden operators and aircraft)", prefs.st);
   const prefsPut = await ask("/api/client/prefs", { who: client, method: "PUT", body: "{}" });
   ok(prefsPut.st === 403, "client: a check account's write to the preferences is refused (read-only)", prefsPut.st);
-  for (const p of ["/digital-wall/api/aip-pdf?icao=EVRA", "/digital-wall/api/airports/search?q=EV", "/digital-wall/api/geo/airports", "/digital-wall/api/geo/countries", "/digital-wall/api/countries"]) { const r = await ask(p, { who: client }); ok(r.st === 404, `client: the retired wall read ${p.split("?")[0].replace("/digital-wall", "")} is 404`, r.st); }
+  for (const p of ["/digital-wall/api/airports/search?q=EV", "/digital-wall/api/geo/airports", "/digital-wall/api/geo/countries", "/digital-wall/api/countries"]) { const r = await ask(p, { who: client }); ok(r.st === 404, `client: the retired wall read ${p.split("?")[0].replace("/digital-wall", "")} is 404`, r.st); }
   // the five ops-only reads (2026-11-15): 404 with the one sentence, like any read that is not theirs
   const said = []; for (const p of ["/digital-wall/api/notam-check/today", "/digital-wall/api/timeline/limitations", "/digital-wall/api/limitations", "/digital-wall/api/important", "/digital-wall/api/caa"]) { const r = await ask(p, { who: client }); let j = null; try { j = JSON.parse(r.text); } catch { /* judged below */ } said.push([p, r.st, j?.ok === false && j?.error === "That is not on your account."]); }
   ok(said.every(([, st, w]) => st === 404 && w), "client: Limitations (both reads), Important, CAA and the NOTAM check are 404, \"That is not on your account.\"", said.map(([p, st, w]) => `${p.replace("/digital-wall", "")} ${st}${w ? "" : " (other words)"}`).join(" · "));
@@ -49,12 +52,32 @@ export async function check({ base, accounts: [client], ok }) {
   const me = await ask("/api/client/me", { who: client }); let meJson = {}; try { meJson = JSON.parse(me.text); } catch { /* judged below */ }
   ok(me.st === 200 && meJson.ok === true && meJson.status === "approved" && Array.isArray(meJson.switches), "client: their own standing answers (approved, their switches)", `${me.st} · ${meJson.switches?.length ?? 0} switches`);
   // four switches since 2026-11-15 (flight board, weather, NOTAMs, radar); the check client holds every one there is
-  ok(Array.isArray(meJson.switches) && meJson.switches.length === 5 && JSON.stringify(meJson.switches) === JSON.stringify(CLIENT_SWITCHES), "client: every switch there is, and there are five", `${meJson.switches?.length ?? 0} of ${CLIENT_SWITCHES.length} switches`);
+  ok(Array.isArray(meJson.switches) && meJson.switches.length === 6 && JSON.stringify(meJson.switches) === JSON.stringify(CLIENT_SWITCHES), "client: every switch there is, and there are six", `${meJson.switches?.length ?? 0} of ${CLIENT_SWITCHES.length} switches`);
   const from = encodeURIComponent(new Date(Date.now() - 2 * 3600e3).toISOString()), to = encodeURIComponent(new Date(Date.now() + 7 * 86400e3).toISOString());
   const feed = await ask(`/digital-wall/api/flights/normalized?window=all-cached&limit=500&from=${from}&to=${to}`, { who: client }); let n = -1; try { n = (JSON.parse(feed.text).flights ?? []).length; } catch { /* judged below */ }
   ok(feed.st === 200 && n === 0, "client: the wall's feed answers, cut to their scope (this one matches nothing: 0 flights)", `${feed.st} · ${n} flights`);
   for (const [p, mark] of [["/client/flights", "data-client-frame"], ["/client/account", 'data-tab="account"'], ["/client/start", "data-client-start"]]) { const r = await ask(p, { who: client }); ok(r.st === 200 && r.text.includes(mark), `client: ${p} opens`, r.st); }
-  for (const p of ["/client/airports", "/client/documents"]) { const r = await ask(p, { who: client }); ok(r.st === 404, `client: the retired page ${p} is 404`, r.st); }
+  { const r = await ask("/client/documents", { who: client }); ok(r.st === 404, "client: the retired page /client/documents is 404", r.st); }
+  // ── Airport search (2026-12-26): on for the first client, off for the second. Status codes, key names and yes/no only. ──
+  {
+    const SENTENCE = "That is not on your account.";
+    const json = (r) => { try { return JSON.parse(r.text); } catch { return null; } };
+    const page = await ask("/client/airports", { who: client });
+    ok(page.st === 200 && /data-client-frame/.test(page.text), "Airport search on: the Airports page opens", page.st);
+    const look = await ask("/digital-wall/api/airport-lookup?q=EVRA", { who: client }); const lj = json(look);
+    ok(look.st === 200 && (lj?.airports ?? []).some((a) => a.icao === "EVRA") && (lj?.airports ?? []).every((a) => Object.keys(a).sort().join() === "country,iata,icao,name"), "Airport search on: the search finds EVRA, four fields an airport", `${look.st} · ${(lj?.airports ?? []).length} airports`);
+    const info = await ask("/digital-wall/api/airport-info?icao=EVRA", { who: client }); const ij = json(info);
+    ok(info.st === 200 && Object.keys(ij ?? {}).sort().join() === "aip,country,iata,icao,name,notams,ok,readAt,weather" && Object.keys(ij.aip ?? {}).sort().join() === "available,cached", "Airport search on: EVRA answers with its weather, NOTAMs and two flags about the AD 2 PDF, nothing else", `${info.st} · ${Object.keys(ij ?? {}).length} fields`);
+    ok(Boolean(ij?.weather?.rawText) && "tafText" in (ij?.weather ?? {}) && ij?.notams?.ok === true, "…with a METAR, a TAF field and the NOTAM list", `METAR ${Boolean(ij?.weather?.rawText)} · TAF ${Boolean(ij?.weather?.tafText)} · NOTAMs ${ij?.notams?.ok === true ? (ij.notams.data?.notams ?? ij.notams.notams ?? []).length : "not read"}`);
+    const pdf = await fetch(`${base}/digital-wall/api/aip-pdf?icao=EVRA`, { headers: { cookie: client.cookie }, redirect: "manual", signal: AbortSignal.timeout(60000) }).catch(() => null);
+    const head = pdf ? Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString("latin1") : "";
+    const held = ij?.aip?.available === true && ij?.aip?.cached === true;
+    ok(held ? pdf?.status === 200 && head === "%PDF-" : pdf?.status === 404, held ? "Airport search on: EVRA's own AD 2 PDF opens (a copy we hold)" : "Airport search on: we hold no AD 2 copy of EVRA, so the PDF is 404 (no download started)", `${pdf?.status ?? 0}${held ? ` · ${head === "%PDF-" ? "a PDF" : "not a PDF"}` : ""}`);
+    const off = []; for (const p of ["/digital-wall/api/airport-lookup?q=EVRA", "/digital-wall/api/airport-info?icao=EVRA", "/digital-wall/api/aip-pdf?icao=EVRA"]) { const r = await ask(p, { who: plain }); off.push([p.replace("/digital-wall", "").replace(/\?.*$/, ""), r.st, json(r)?.error === SENTENCE]); }
+    const pageOff = await ask("/client/airports", { who: plain }), homeOff = await ask("/client", { who: plain });
+    const menuOff = (/data-menu="([^"]*)"/.exec(homeOff.text)?.[1] ?? "").split(" ").filter(Boolean);
+    ok(off.every(([, st, w]) => st === 404 && w) && pageOff.st === 404 && !menuOff.includes("/client/airports") && menuOff.length === 4, `Airport search off (a second client, every other switch on): the search, the airport, its PDF and the page are 404 "${SENTENCE}", and the menu has no Airports`, `${off.map(([p, st, w]) => `${p} ${st}${w ? "" : " (other words)"}`).join(" · ")} · page ${pageOff.st} · menu ${menuOff.length}`);
+  }
   // no client page names the ops room's notes or services (2026-11-15): Limitations, Important notices, CAA / authority
   // contacts, Notes, service status, the NOTAM check — in its words (the HTML with scripts and styles taken out) or in
   // its markers. Counts only.
@@ -63,7 +86,7 @@ export async function check({ base, accounts: [client], ok }) {
   const OPS_MARKS = /data-(card|section)="(limitations|important|caa)"|data-notes\b|data-open-notes|data-service-row|data-open-limits/g;
   const visible = (html) => html.replace(/<script\b[\s\S]*?<\/script>/gi, " ").replace(/<style\b[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ");
   const opsHits = [];
-  for (const p of ["/client", "/client/flights", "/client/account", "/client/settings", "/client/start", "/digital-wall/timeline/?in=client&page=timeline", "/digital-wall/timeline/?in=client&page=flights"]) {
+  for (const p of ["/client", "/client/flights", "/client/airports", "/client/account", "/client/settings", "/client/start", "/digital-wall/timeline/?in=client&page=timeline", "/digital-wall/timeline/?in=client&page=flights"]) {
     const r = await ask(p, { who: client });
     const words = (visible(r.text).match(OPS_WORDS) ?? []).length, marks = (r.text.match(OPS_MARKS) ?? []).length;
     opsHits.push([p.replace(/\?.*$/, (q) => (q.includes("flights") ? "?flights" : q ? "?timeline" : "")), r.st, words, marks]);

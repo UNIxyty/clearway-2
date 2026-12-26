@@ -186,7 +186,7 @@ for (const theme of ["light", "dark"]) {
       ok(await page.locator('[data-switch="flight_board"]').isDisabled(), "editor: Flight board is required (cannot be turned off)");
       // the retired switches (2026-11-10, 2026-11-15): none of the seven is in the editor; the four that exist are
       const shown = await page.locator("[data-switch]").evaluateAll((els) => els.map((e) => e.getAttribute("data-switch")));
-      ok(RETIRED_SWITCH_KEYS.length === 7 && shown.every((k) => !RETIRED_SWITCH_KEYS.includes(k)) && [...shown].sort().join(",") === ACTIVE_SWITCHES.map((x) => x.key).sort().join(",") && ACTIVE_SWITCHES.length === 5, "editor: the four switches that exist (board, weather, NOTAMs, radar), and none of the seven retired ones (Limitations, Important, CAA, service status, NOTAM check, Documents, Airport search)", shown.join(","));
+      ok(RETIRED_SWITCH_KEYS.length === 7 && shown.every((k) => !RETIRED_SWITCH_KEYS.includes(k)) && [...shown].sort().join(",") === ACTIVE_SWITCHES.map((x) => x.key).sort().join(",") && ACTIVE_SWITCHES.length === 6, "editor: the switches that exist (board, weather, NOTAMs, radar, Service status, Airport search), and none of the seven retired ones (Limitations, Important, CAA, service status, NOTAM check, Documents, Airport search)", shown.join(","));
       // a switch toggled: radar off, then on again (every switch a client can have starts on)
       await page.locator('[data-switch="radar"]').click(); await page.locator('[data-switch="radar"]').click();
       await page.locator('[data-level="names"]').click();
@@ -720,6 +720,62 @@ for (const theme of ["light", "dark"]) {
   } finally {
     await svc(`/rest/v1/clients?user_id=eq.${uid}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ switches: before }) });
   }
+}
+
+// ── Airport search (2026-12-26): a per-client switch. Off (as this client was approved): no Airports item, no airport
+// button on a flight, the page 404. On: the item between Flights and Account, the page with search, weather, NOTAMs
+// and the AIP button; an airport of a flight opens the same view in the flight panel. Then off again. ──
+{
+  const before = (await (await svc(`/rest/v1/clients?user_id=eq.${uid}&select=switches`)).json())[0]?.switches ?? [];
+  const setSw = async (keys) => { await svc(`/rest/v1/clients?user_id=eq.${uid}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ switches: keys }) }); await sleep(11_000); };   // the scope is cached ten seconds
+  ok(!before.includes("airports"), "Airport search is off for a client approved the usual way", before.join(","));
+  try {
+    await setSw([...new Set([...before, "airports"])]);
+    for (const theme of ["light", "dark"]) for (const width of [1280, 1920]) {
+      const tag = `airports ${theme} ${width}`;
+      const ctx = await browser.newContext({ viewport: viewportOf(width), colorScheme: theme }); await ctx.addCookies([cookie(cs)]);
+      await ctx.addInitScript((t) => { try { localStorage.setItem("cw-theme", t); } catch { /* */ } }, theme);
+      const page = await ctx.newPage(); const errors = []; page.on("pageerror", (e) => errors.push(String(e.message).slice(0, 160)));
+      await page.goto(`${B}/client/airports`, { waitUntil: "load" }); await page.waitForSelector("[data-client-shell]", { timeout: 20000 });
+      const fr = frameOf(page); await fr.locator('[data-client-page="airports"] [data-airport-search]').waitFor({ timeout: 30000 }).catch(() => {}); await settled(page);
+      const items = await page.locator(".clw-side-nav a").evaluateAll((els) => els.map((e) => e.textContent.trim()));
+      ok(JSON.stringify(items) === JSON.stringify(["Timeline", "Flights", "Airports", "Account", "Settings"]) && (await page.locator(".clw-side-nav a.on").innerText()).trim() === "Airports" && /Airports/.test(await page.locator("[data-client-crumb]").innerText()), `${tag}: the sidebar has Airports between Flights and Account, marked, and the bar names it`, items.join(","));
+      ok(await fr.locator('[data-client-page="airports"]').count() === 1 && await fr.locator("[data-airport-search]").count() === 1 && await fr.locator("[data-airport-none]").count() === 1, `${tag}: the page has the search and says to choose an airport`);
+      await fr.locator("[data-airport-search]").fill("EVRA"); await fr.locator('[data-airport-row="EVRA"]').waitFor({ timeout: 15000 }).catch(() => {});
+      ok(await fr.locator('[data-airport-row="EVRA"]').count() === 1, `${tag}: searching EVRA lists it`);
+      await fr.locator('[data-airport-row="EVRA"]').click(); const view = fr.locator('[data-airport-view="EVRA"][data-state="ok"]'); await view.waitFor({ timeout: 40000 }).catch(() => {}); await settled(page);
+      const words = (await view.innerText().catch(() => "")).replace(/\s+/g, " ");
+      ok(await view.count() === 1 && await view.locator('[data-section="weather"]').count() === 1 && await view.locator('[data-section="notams"]').count() === 1 && await view.locator("[data-aip-open], [data-aip-none]").count() === 1, `${tag}: EVRA opens with its weather, its NOTAMs and the AIP button`, words.slice(0, 100));
+      ok(!/Mark checked|checked by|Limitation|Important notice|CAA|NOTAM check/i.test(words), `${tag}: nothing of ops on the airport (no check marks, limitations, notices or CAA)`);
+      let over = [...await textOverlaps(page, { ignore: ["iframe"] }), ...await textOverlaps(frameDoc(page), { root: '[data-client-page="airports"]' })];
+      ok(over.length === 0 && await noOverflow(page) && await frameNoOverflow(page), `${tag}: no two text boxes overlap, no sideways scroll`, said(over));
+      const uneven = await unevenButtons(frameDoc(page), [".cwd-btn", ".cwa-row"]); ok(uneven.length === 0, `${tag}: every button of a kind is one size`, uneven.join(" · "));
+      await shot(page, `${OUT}/client-airports-${width}-${theme}.png`, width);
+      await fr.locator("[data-airport-search]").fill(""); await sleep(600);
+      ok((await fr.locator("[data-airport-results]").getAttribute("data-airport-results")) === "recent" && await fr.locator('[data-airport-row="EVRA"]').count() === 1, `${tag}: the airport that was opened is in Recent (kept on the account)`);
+      // from a flight: the code opens the same view in the panel, and Back returns to the flight
+      await page.locator('.clw-side-nav a[href="/client/flights"]').click(); await fr.locator("[data-flight-row]").first().waitFor({ timeout: 30000 }).catch(() => {});
+      await fr.locator("[data-flight-row]:not(.is-cnl)").first().click(); const panel = fr.locator("[data-flight-panel]"); await panel.waitFor({ timeout: 15000 }).catch(() => {});
+      const code = await panel.locator("[data-open-airport]").first().getAttribute("data-open-airport").catch(() => null);
+      ok(await panel.locator("[data-open-airport]").count() === 2 && Boolean(code), `${tag} flight: both airports of the route are buttons`);
+      await panel.locator("[data-open-airport]").first().click(); await panel.locator(`[data-airport-view="${code}"][data-state="ok"], [data-airport-view="${code}"][data-state="failed"]`).first().waitFor({ timeout: 40000 }).catch(() => {});
+      ok(await panel.locator(`[data-airport-view="${code}"]`).count() === 1 && await panel.locator("[data-airport-back]").count() === 1, `${tag} flight: ${code} opens in the panel, with a way back`);
+      over = await textOverlaps(frameDoc(page), { root: "[data-flight-panel]" }); ok(over.length === 0, `${tag} flight: no two text boxes overlap in the airport view`, said(over));
+      await panel.locator("[data-airport-back]").click(); ok(await panel.locator('[data-card="route"]').count() === 1 && await panel.locator("[data-airport-view]").count() === 0, `${tag} flight: Back returns to the flight`);
+      ok(errors.length === 0, `${tag}: no script error`, errors.join(" · "));
+      await ctx.close();
+    }
+  } finally {
+    await setSw(before);
+  }
+  const ctx = await browser.newContext({ viewport: viewportOf(1440) }); await ctx.addCookies([cookie(cs)]); const page = await ctx.newPage();
+  const gone = await page.goto(`${B}/client/airports`, { waitUntil: "load" });
+  ok(gone.status() === 404, "Airport search off again: the Airports page is 404", gone.status());
+  await openClient(page, "/client/flights", 1440);
+  const items = await page.locator(".clw-side-nav a").evaluateAll((els) => els.map((e) => e.textContent.trim()));
+  await frameOf(page).locator("[data-flight-row]:not(.is-cnl)").first().click(); await frameOf(page).locator("[data-flight-panel]").waitFor({ timeout: 15000 }).catch(() => {});
+  ok(JSON.stringify(items) === JSON.stringify(MENU) && await frameOf(page).locator("[data-open-airport]").count() === 0 && await frameOf(page).locator('[data-flight-panel] [data-card="route"]').count() === 1, "…the sidebar is back to four, and a flight's airports are words, not buttons", items.join(","));
+  await ctx.close();
 }
 
 // ask for access: the public page renders at both sizes

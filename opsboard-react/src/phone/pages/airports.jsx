@@ -1,7 +1,8 @@
 // Airport info (v4, 2026-12-13; staff): any airport's weather and NOTAMs, on the schedule or not. Search by ICAO, IATA
 // or name (the wall's /api/airport-lookup), the airports this person looked up last (kept on their account, so another
 // phone has them too), and the same Airport sheet a flight opens (core/Airport.jsx), read from /api/airport-info.
-// A client never gets this file: their account reads weather and NOTAMs for the airports of their own flights only.
+// A client gets this file only with their Airport search switch (2026-12-26); the wall refuses both reads without it.
+// Nothing here is staff's own: no NOTAM check marks, no limitations. The AD 2 button shows only a copy we hold.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildApiUrl } from '../../services/timelineApi';
 import { prepareNotams } from '../../../../shared/notam-parse.mjs';
@@ -20,7 +21,7 @@ async function getJson(path, signal) {
 }
 
 /** One airport, read and shown in the Airport sheet. */
-function InfoSheet({ icao, known, nowMs, dark, onClose, onRead }) {
+export function InfoSheet({ icao, known, nowMs, dark, onClose, onRead, staff = false, z = 30 }) {
   const [st, setSt] = useState({ state: 'loading', data: null, at: 0 });
   const [again, setAgain] = useState({ busy: false, said: '', at: 0 });
   const alive = useRef(true);
@@ -53,7 +54,7 @@ function InfoSheet({ icao, known, nowMs, dark, onClose, onRead }) {
   return (
     <AirportSheet code={icao} iata={d?.iata || known?.iata || ''} name={d?.name || known?.name || ''} country={d?.country || known?.country || ''}
       loading={!d && st.state === 'loading'} failed={!d && st.state === 'failed'} weather={d?.weather || null} at={st.at} list={list}
-      wxOn ntmOn staff aip={d ? d.aip || { available: false } : null} review={null} nowMs={nowMs} again={again} onAgain={fetchAgain} onRetry={load} onClose={onClose} dark={dark} z={30} />
+      wxOn ntmOn staff={staff} aip={d ? d.aip || { available: false } : null} review={null} nowMs={nowMs} again={again} onAgain={fetchAgain} onRetry={load} onClose={onClose} dark={dark} z={z} />
   );
 }
 
@@ -142,7 +143,7 @@ export default function AirportsPage({ ctx }) {
         ) : null}
         <div style={{ height: `calc(24px + ${SAFE_BOTTOM})` }} />
       </Page>
-      {open ? <InfoSheet key={open.icao} icao={open.icao} known={open} nowMs={nowMs} dark={ctx.resolvedTheme !== 'light'} onClose={() => setOpen(null)} onRead={remember} /> : null}
+      {open ? <InfoSheet key={open.icao} icao={open.icao} known={open} nowMs={nowMs} dark={ctx.resolvedTheme !== 'light'} onClose={() => setOpen(null)} onRead={remember} staff={ctx.role === 'staff'} /> : null}
     </>
   );
 }

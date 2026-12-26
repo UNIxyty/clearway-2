@@ -13,8 +13,9 @@ import { keepSession, onForeground } from '../../services/session';
 
 /** The Flights list's spans (v4): today, the next seven days, everything the schedule holds. */
 export const LIST_SPANS = ['day', 'week', 'all'];
-/** How far the feed is asked for each span, in days after today (the timeline itself needs 3). */
-const DAYS_AHEAD = { day: 3, week: 7, all: 45 };
+/** How far the Flights list is asked for each span, in days after today. The timeline has its own read (3 days,
+ *  inside the wall's window) and is not changed by the span. */
+const DAYS_AHEAD = { day: 1, week: 7, all: 60 };
 
 const POLL_MS = 60_000;
 // the display's own fallback (components/Header.jsx FALLBACK_CLOCKS), repeated so the phone does not pull the header in
@@ -46,7 +47,8 @@ async function readClientPrefs() {
  * Returns the feed and everything around it. `denied` is 403 or 401 when the wall refused this person.
  */
 export function usePhoneData(role, span = 'day') {
-  const daysAhead = DAYS_AHEAD[span] || 3;
+  const daysAhead = DAYS_AHEAD[span] || 1;
+  const [listAircraft, setListAircraft] = useState(null);   // null until the list's own read answered
   const [aircraft, setAircraft] = useState([]);
   const [limitations, setLimitations] = useState([]);
   const [error, setError] = useState('');
@@ -76,8 +78,11 @@ export function usePhoneData(role, span = 'day') {
         setLastTry(Date.now());
         try {
           // a client asks for the flights only: the limitations list is ops' own and that read is not on their account
-          const result = await fetchTimelineAircraft({ refresh: false, limitations: role === 'staff', daysAhead });
+          const result = await fetchTimelineAircraft({ refresh: false, limitations: role === 'staff' });
           setAircraft(result.aircraft || []);
+          // the Flights list: the whole range of its span, not the wall's window (2026-12-26)
+          const whole = await fetchTimelineAircraft({ refresh: false, limitations: false, daysAhead, list: true });
+          setListAircraft(whole.aircraft || []);
           setLimitations(role === 'staff' ? result.limitations || [] : []);
           setError('');
           setDenied(0);
@@ -154,7 +159,7 @@ export function usePhoneData(role, span = 'day') {
     }
   }, [role, loadClientPrefs]);
 
-  return { aircraft, limitations, error, loadedOnce, dataUpdatedAt, lastTry, denied, roomClocks, notamState, setNotamState, reload: load, me, clientPrefs, clientPrefsState, saveClientPrefs };
+  return { aircraft, listAircraft: listAircraft ?? aircraft, limitations, error, loadedOnce, dataUpdatedAt, lastTry, denied, roomClocks, notamState, setNotamState, reload: load, me, clientPrefs, clientPrefsState, saveClientPrefs };
 }
 
 /** The clock, turning over on the minute. */

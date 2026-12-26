@@ -203,6 +203,29 @@ html.cw-client-doc, html.cw-client-doc body, html.cw-client-doc #root { height: 
 .cwc-pax-row .cwc-k { width: 20px; flex: none; font: 500 13px 'IBM Plex Mono', monospace; }
 .cwc-pax-foot { padding: 8px 0; border-top: 1px solid var(--cw-divider); }
 
+/* ── Airports (2026-12-26): the search, the list beside the airport, and the airport itself (also in the flight panel) ── */
+.cwa-grid { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.cwa-list { align-self: start; }
+.cwa-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 4px 16px 4px 24px; border-bottom: 1px solid var(--cw-divider); text-align: left; font-size: 13px; }
+.cwa-row:last-child { border-bottom: 0; }
+.cwa-row:hover { background: var(--cw-bg-hover); }
+.cwa-row.is-on { background: var(--cw-bg-selected); }
+.cwa-row-code { width: 48px; flex: none; font-weight: 600; }
+.cwa-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cwa-row-main b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cwa-row-main small { font-size: 13px; color: var(--cw-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cwa-line { margin: 0; padding: 16px 24px; font-size: 13px; line-height: 1.5; color: var(--cw-text-muted); }
+.cwa-detail > .cwa-view { padding: 24px; }
+.cwa-head { display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; }
+.cwa-name { flex: 1; min-width: 160px; display: flex; flex-direction: column; gap: 4px; }
+.cwa-code { display: flex; align-items: baseline; gap: 8px; }
+.cwa-code b { font: 600 22px 'IBM Plex Mono', monospace; color: var(--cw-text); }
+.cwa-noaip { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.cwa-view a.cwd-btn { text-decoration: none; }
+.cwc-ap { border-radius: 4px; text-decoration: underline; text-decoration-color: var(--cw-border-strong); text-underline-offset: 4px; }
+.cwc-ap:hover { text-decoration-color: var(--cw-text); }
+@media (max-width: 899px) { .cwa-grid { grid-template-columns: minmax(0, 1fr); } }
+
 /* Screen v3 sizes (2026-11-15): page margin 24, table rows 40, one button size 32, bars 48 (the design's change notes) */
 /* ── the Timeline page (2026-11-15): the ops wall's timeline page itself (ClientTimeline.jsx: the ops Header and Board
    in the ops layout and colours), under one slim bar that holds the client's own filter ── */

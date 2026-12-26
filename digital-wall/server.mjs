@@ -15,7 +15,7 @@ import {
 import { authenticateRequest, authEnabled, authMisconfigured, describeAuthPosture, MOCK_USER } from "./lib/auth.mjs";
 import { scopeFor } from "../lib/clients/scope.mjs";
 import { filterServiceItems } from "../shared/service-status.mjs";
-import { clientReadRefusal, scopePayload, flightInfoForClient, clientStreamFilter, clientFlight, clientRow, clientWeather, NOT_ON_ACCOUNT, CLIENT_WRITES } from "./lib/client-scope.mjs";
+import { clientAip, clientReadRefusal, scopePayload, flightInfoForClient, clientStreamFilter, clientFlight, clientRow, clientWeather, NOT_ON_ACCOUNT, CLIENT_WRITES } from "./lib/client-scope.mjs";
 import { assertRigSafe } from "./lib/rig-guard.mjs";
 import { resolveRoleKey } from "./lib/roles.mjs";
 import { endpointFor, isWriteMethod } from "../lib/permissions/catalogue.mjs";
@@ -672,6 +672,7 @@ async function readMaybe(filePath) {
 // A client's request registers a sender here (the gate in the request handler): every JSON the handlers send for
 // that response is cut down to the client's scope first (Stage 5). Staff requests have no entry and go straight through.
 const scopedSenders = new WeakMap();
+const clientAirportReads = new Map();   // a client's airport reads of the last ten minutes, by account (the limits in the client block)
 function sendJson(res, payload, status = 200) {
   const scoped = scopedSenders.get(res);
   if (scoped) { scopedSenders.delete(res); return scoped(payload, status); }
@@ -1071,6 +1072,20 @@ const server = http.createServer(async (req, res) => {
           if (!pieces) { sendJson(res, NOT_ON_ACCOUNT, 404); return; }
           requestUser = { ...requestUser, clientPieces: pieces };
         }
+        // Airport search (2026-12-26, behind the client's switch, checked above). A client's read never starts a scrape
+        // or a download: the AD 2 PDF only when we hold a copy, "Fetch again" at most once per airport in ten minutes,
+        // and no more than 60 airports in ten minutes per account (each new airport is a weather read we pay for).
+        if (pathname === "/api/aip-pdf") {
+          const a = await resolveAipPdf(url.searchParams.get("icao") || "").catch(() => null);
+          if (!a?.available || !a?.cached) { sendJson(res, NOT_ON_ACCOUNT, 404); return; }
+        }
+        if (pathname === "/api/airport-info") {
+          const who = String(requestUser?.email || "").toLowerCase(); const icao = String(url.searchParams.get("icao") || "").toUpperCase(); const now = Date.now();
+          const seen = (clientAirportReads.get(who) ?? []).filter((x) => now - x.at < 600_000);
+          if (!seen.some((x) => x.icao === icao) && new Set(seen.map((x) => x.icao)).size >= 60) { sendJson(res, { ok: false, error: "That is a lot of airports in a short time. Try again in a few minutes." }, 429); return; }
+          if (url.searchParams.get("fresh") === "1") { if (seen.some((x) => x.icao === icao && x.fresh)) url.searchParams.delete("fresh"); }
+          seen.push({ icao, at: now, fresh: url.searchParams.get("fresh") === "1" }); clientAirportReads.set(who, seen.slice(-400));
+        }
         if (pathname === "/api/stream") requestUser = { ...requestUser, streamFilter: clientStreamFilter(clientScope, timelineService, requestUser?.email) };
         if (pathname === "/api/flight-services") {
           // one of THEIR flights only, and only the filtered list (scopePayload): outside scope the flight does not exist
@@ -1101,6 +1116,7 @@ const server = http.createServer(async (req, res) => {
             // published among them, 2026-12-14); without it, nothing of the weather at all (dropped above)
             else if (out.weather && typeof out.weather === "object") out.weather = { dep: clientWeather(out.weather.dep), arr: clientWeather(out.weather.arr) };
             if (!p.aip) drop(["aip", "depAip", "arrAip"]);
+            else if (out.aip && typeof out.aip === "object") out.aip = { dep: clientAip(out.aip.dep), arr: clientAip(out.aip.arr) };
             if (!p.radar) drop(["radar", "position", "track"]);
             drop(["checks", "limitations", "important"]);
             // the flight itself as a client's (2026-11-09): a list of fields, no notes (2026-11-15), no ops marks; and of
@@ -2730,13 +2746,17 @@ const server = http.createServer(async (req, res) => {
       const oprId = url.searchParams.get("oprId");
       const refresh = url.searchParams.get("refresh") === "true";
       const allOperators = url.searchParams.get("allOperators") === "true";
+      // list=true (the Flights lists, 2026-12-26): every flight in the asked range, not only the ones inside the ops
+      // wall's visibility window (about 17 h ahead). Week and All showed a day because that window cut every read. A
+      // client's scope and field list are applied after this, as for every read.
+      const wholeRange = url.searchParams.get("list") === "true";
       try {
         sendJson(
           res,
           // A client's feed ignores the ops room's "hidden aircraft" (2026-11-12): hiding a tail on the wall is a
           // display choice of the ops room, not a change to what a client was granted. The test client saw "No aircraft
           // on your account yet" because ops had hidden 12 of KlasJet's tails. The scope cut still applies after this.
-          await timelineService.getFlights({ from, to, oprId, refresh, allOperators, includeHidden: Boolean(clientScope) })
+          await timelineService.getFlights({ from, to, oprId, refresh, allOperators, includeHidden: Boolean(clientScope), ...(wholeRange ? { applyTimeWindow: false } : {}) })
         );
       } catch (error) {
         sendFailure(res, 500, "Couldn't load the flights. Try again in a few minutes. If it keeps failing, report it from Help & support.", "timeline", error);

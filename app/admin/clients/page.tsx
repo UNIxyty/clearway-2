@@ -30,8 +30,8 @@ type Decision = { id: number; client_id: string; kind: string; actor_email: stri
 type Editor = { scope: ScopeEntry[]; switches: string[]; level: Level; consent: boolean; note: string; kind: ScopeEntry["kind"]; value: string };
 
 // Only today's switches have an icon and a hint: a retired one (lib/clients/switches.mjs) is never drawn as a switch.
-const SWITCH_ICON: Record<string, string> = { flight_board: "plane", weather: "cloud-sun", notams: "radio-tower", radar: "radar", services: "clipboard-check" };
-const SWITCH_HINT: Record<string, string> = { flight_board: "Their flights with times and status. Without it they see nothing else.", weather: "METAR and TAF for the airports on their flights.", notams: "NOTAMs for those airports, by category.", radar: "Live position of their aircraft.", services: "A summary of the flight’s services and their status. Internal notes, request numbers and ops-only items are never shown." };
+const SWITCH_ICON: Record<string, string> = { flight_board: "plane", weather: "cloud-sun", notams: "radio-tower", radar: "radar", services: "clipboard-check", airports: "map-pin" };
+const SWITCH_HINT: Record<string, string> = { flight_board: "Their flights with times and status. Without it they see nothing else.", weather: "METAR and TAF for the airports on their flights.", notams: "NOTAMs for those airports, by category.", radar: "Live position of their aircraft.", services: "A summary of the flight’s services and their status. Internal notes, request numbers and ops-only items are never shown.", airports: "Search any airport and see its weather, NOTAMs and AIP page." };
 const KIND_META: Record<ScopeEntry["kind"], { label: string; short: string; icon: string; means: string; placeholder: string }> = {
   operator: { label: "Leon operator", short: "Operator", icon: "building-2", means: "Every flight of this operator", placeholder: "Leon operator id, e.g. cwy-cwy" },
   registration: { label: "Aircraft registration", short: "Registration", icon: "plane", means: "Every flight of this aircraft", placeholder: "e.g. YL-PSA" },

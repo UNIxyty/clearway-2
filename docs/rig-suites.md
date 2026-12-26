@@ -144,6 +144,7 @@ was at load 13-42 (macOS's Bluetooth server stuck at full CPU), and their failur
 | permissions-check | 53 | 2026-11-02 |
 | permissions-browser | 13 | 2026-10-12 |
 | wall/etd-move-check | 14 (the wall's mock Leon moves one invented flight's times through its rig control; the rig wall follows within one sync: an hour earlier, later, 6 h earlier with the ETA past, the list leaving it out, the schedule moved out of the window and back; written 2026-12-13, first run on a box is the lead's) | 2026-12-13 |
+| wall/list-range-check | 9 (the mock Leon moves three invented flights 3, 10 and 40 days ahead; the list read answers Day, Week and All (60 days) with the right ones, and the timeline's read keeps the wall's window; 2026-12-26) |
 | wall/access-check | 65 | 2026-10-12 |
 | wall/browser-access | 9 | 2026-10-12 |
 | wall/console-theme-check | 40 | 2026-10-18 |

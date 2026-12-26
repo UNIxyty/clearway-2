@@ -4,7 +4,7 @@
 // This file is what BOTH roles download. The staff-only parts (service status, the five checks, marking, the
 // passenger viewer with documents) live in a separate file that only a staff session ever asks for: it is handed in
 // here as the `Staff` component and draws into the places this file leaves for it.
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchFlightInfo, resyncNotamCheckAirport } from '../../services/timelineApi';
 import { useCanAction } from '../../AuthGate';
 import { fetchPassengers } from '../../client/clientApi';
@@ -13,6 +13,8 @@ import { prepareNotams } from '../../../../shared/notam-parse.mjs';
 import ErrorBoundary from '../../components/ErrorBoundary';
 import { useServiceStatus } from '../../components/ServiceStatus';
 import AirportSheet from './Airport';
+// a client with the Airport search switch: an airport of a flight opens the same sheet Airport info opens (2026-12-26)
+const InfoSheet = lazy(() => import('../pages/airports.jsx').then((m) => ({ default: m.InfoSheet })));
 import { LIVE_MAP } from './flags';
 import { ServicesRow, ServicesSheet } from './Services';
 import { Icon } from '../icons';
@@ -117,6 +119,7 @@ function OpenFlight({ p, role, me, user, nowMs, stale, limitations, notamState, 
   const canc = p.status === 'cancelled';
   const wxOn = staff || (!canc && sw.includes('weather'));
   const ntmOn = staff || (!canc && sw.includes('notams'));
+  const apOn = !staff && sw.includes('airports');   // the Airport search switch: any airport's weather, NOTAMs and AD 2
   const mapOn = staff || sw.includes('radar');
   const paxOn = staff || (Boolean(me?.passengerLevel) && me.passengerLevel !== 'off' && !canc);
   const coords = useCoords(LIVE_MAP && mapOn ? [p.adep, p.ades] : []);
@@ -176,8 +179,8 @@ function OpenFlight({ p, role, me, user, nowMs, stale, limitations, notamState, 
     const right = side === 'arr';
     const cat = wxOn ? ((side === 'dep' ? f.wxDep : f.wxArr) || info.data?.weather?.[side]?.category || '') : '';
     const city = (side === 'dep' ? f.depCity : f.arrCity) || '';
-    const canOpen = Boolean(code) && (wxOn || ntmOn);
-    const what = [wxOn ? 'weather' : '', ntmOn ? 'NOTAMs' : '', staff ? 'AIP' : ''].filter(Boolean);
+    const canOpen = Boolean(code) && (wxOn || ntmOn || apOn);
+    const what = [wxOn || apOn ? 'weather' : '', ntmOn || apOn ? 'NOTAMs' : '', staff || apOn ? 'AIP' : ''].filter(Boolean);
     const inner = (
       <>
         <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexDirection: right ? 'row-reverse' : 'row', minWidth: 0 }}>
@@ -186,7 +189,7 @@ function OpenFlight({ p, role, me, user, nowMs, stale, limitations, notamState, 
         </span>
         {canOpen || city ? (
           <span style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, maxWidth: '100%', fontSize: 13, color: c('t3') }}>
-            <span data-airport-city="" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{city || (canOpen ? (ntmOn && wxOn ? 'Weather, NOTAMs' : wxOn ? 'Weather' : 'NOTAMs') : '')}</span>
+            <span data-airport-city="" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{city || (canOpen ? ((ntmOn && wxOn) || apOn ? 'Weather, NOTAMs' : wxOn ? 'Weather' : 'NOTAMs') : '')}</span>
             {canOpen ? <Icon name="chevron-right" size={16} color={c('t4')} style={{ flex: 'none' }} /> : null}
           </span>
         ) : null}
@@ -277,7 +280,11 @@ function OpenFlight({ p, role, me, user, nowMs, stale, limitations, notamState, 
       </div>
       {staff ? <div ref={setFootSlot} data-flight-foot="" style={{ flex: 'none' }} /> : null}
 
-      {apSide ? (
+      {apSide && apOn ? (
+        <Suspense fallback={null}>
+          <InfoSheet key={apSide} icao={apSide === 'dep' ? p.adep : p.ades} known={{ name: (apSide === 'dep' ? f.depCity : f.arrCity) || '' }} nowMs={nowMs} dark={theme !== 'light'} onClose={closeSheet} />
+        </Suspense>
+      ) : apSide ? (
         <AirportSheet key={apSide} code={apSide === 'dep' ? p.adep : p.ades} name={(apSide === 'dep' ? f.depCity : f.arrCity) || (apSide === 'dep' ? 'Departure' : 'Arrival')}
           loading={!info.data && info.state === 'loading'} failed={!info.data && info.state !== 'loading'} weather={info.data?.weather?.[apSide] || null} at={info.at}
           list={notams[apSide]} wxOn={wxOn} ntmOn={ntmOn} staff={staff} aip={staff ? (info.data ? info.data.aip?.[apSide] || { available: false } : null) : undefined}

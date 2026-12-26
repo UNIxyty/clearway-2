@@ -23,6 +23,7 @@ import ClientDesk from './ClientDesk';
 import ErrorBoundary from '../components/ErrorBoundary';
 // the settings page carries the ops console's look cards: loaded only when opened
 const ClientSettings = lazy(() => import('./ClientSettings'));
+const ClientAirports = lazy(() => import('./ClientAirports'));
 import '../../../shared/portal-tokens.css';
 import '../../../shared/client-tokens.css';
 import '../../../shared/timeline-tokens.css';
@@ -57,7 +58,7 @@ function windowWidth() {
 
 function pageFromLocation() {
   const p = new URLSearchParams(window.location.search).get('page');
-  return p === 'flights' ? 'flights' : p === 'settings' ? 'settings' : 'timeline';
+  return p === 'flights' ? 'flights' : p === 'settings' ? 'settings' : p === 'airports' ? 'airports' : 'timeline';
 }
 
 export default function ClientApp() {
@@ -67,6 +68,7 @@ export default function ClientApp() {
   const [prefs, setPrefs] = useState(() => normalisePrefs(null));
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [aircraft, setAircraft] = useState([]);
+  const [listAircraft, setListAircraft] = useState(null);
   const [windowStartUtc, setWindowStartUtc] = useState('');
   const [windowEndUtc, setWindowEndUtc] = useState('');
   const [clocks, setClocks] = useState(FALLBACK_CLOCKS);
@@ -79,7 +81,7 @@ export default function ClientApp() {
   const againRef = useRef(false);
 
   // the shell's sidebar changes the page; a change made inside tells the shell
-  useEffect(() => onShellMessage((m) => { if (m.type === 'page' && (m.page === 'timeline' || m.page === 'flights' || m.page === 'settings')) setPage(m.page); }), []);
+  useEffect(() => onShellMessage((m) => { if (m.type === 'page' && (m.page === 'timeline' || m.page === 'flights' || m.page === 'settings' || m.page === 'airports')) setPage(m.page); }), []);
 
   // the look of their timeline (2026-11-11): their own profile at the wall, re-read when a save broadcasts; the font
   // goes on <html> as the display does it, the rest reaches the Board as props and the chips through WallDisplayProvider
@@ -107,6 +109,9 @@ export default function ClientApp() {
       // no limitations read: a client is never sent them (2026-11-15), so the request is not made at all
       const result = await fetchTimelineAircraft({ refresh: false, limitations: false });
       setAircraft(result.aircraft);
+      // the Flights page lists by day, the next 7 days: its own read of the whole range (2026-12-26; the wall's window
+      // gave it about a day). A failed read keeps the last list.
+      fetchTimelineAircraft({ refresh: false, limitations: false, daysAhead: 7, list: true }).then((r) => setListAircraft(r.aircraft), () => {});
       setWindowStartUtc(result.windowStartUtc || '');
       setWindowEndUtc(result.windowEndUtc || '');
       setError('');
@@ -154,6 +159,7 @@ export default function ClientApp() {
   }, [prefs]);
 
   const visible = useMemo(() => applyHidden(aircraft, prefs.hidden), [aircraft, prefs.hidden]);
+  const listVisible = useMemo(() => applyHidden(listAircraft ?? aircraft, prefs.hidden), [listAircraft, aircraft, prefs.hidden]);
   // The timeline is the ops page: the display's own default colours, with the person's own overrides (their Settings)
   // on top. The portal's theme does not recolour it, as it does not recolour the ops room's display.
   const colors = useMemo(() => view?.settings?.colors ?? {}, [view]);
@@ -164,7 +170,7 @@ export default function ClientApp() {
     return out;
   }, [view]);
   const shared = {
-    page, goPage, me, prefs, prefsLoaded, setHidden, hideSaveFailed, aircraft, visible, windowStartUtc, windowEndUtc, clocks, loadedOnce, error,
+    page, goPage, me, prefs, prefsLoaded, setHidden, hideSaveFailed, aircraft, visible, listVisible, windowStartUtc, windowEndUtc, clocks, loadedOnce, error,
     dataUpdatedAt, feed, onReload: loadTimeline, theme, settings: view?.settings ?? null, view, onViewChanged: (v) => { if (v?.settings) { setView((cur) => ({ ...(cur ?? {}), ...v })); applyWallFont(v.settings.font, v.settings.zeroStyle); } },
   };
   const phone = width <= PHONE_MAX;
@@ -176,12 +182,22 @@ export default function ClientApp() {
     </ErrorBoundary>
   ) : null;
 
+  // Airports (2026-12-26): only for a client whose account has the Airport search switch; the wall refuses the reads
+  // without it, and the portal answers the address 404, so this is the third lock, not the first
+  const airports = page !== 'airports' ? null : !me ? <p className="cwd-loading">Loading…</p> : me.switches?.includes('airports') ? (
+    <ErrorBoundary where="client/airports">
+      <Suspense fallback={<p className="cwd-loading">Loading…</p>}><ClientAirports /></Suspense>
+    </ErrorBoundary>
+  ) : null;
+  // the address named Airports but the account has no such switch: the Timeline, and the shell's address follows
+  useEffect(() => { if (page === 'airports' && me && !me.switches?.includes('airports')) goPage('timeline'); }, [page, me, goPage]);
+
   return (
     <WallColorsProvider colors={colors}>
       <WallDisplayProvider settings={view?.settings ?? {}}>
         {/* the portal's tokens come with this chunk's stylesheet, so the client surface follows the portal's theme */}
         <div data-client-surface={phone ? 'phone' : 'desk'} data-theme={theme} className="cw-client" style={ownTokens}>
-          {settings ?? <ClientDesk {...shared} />}
+          {settings ?? airports ?? <ClientDesk {...shared} />}
         </div>
       </WallDisplayProvider>
     </WallColorsProvider>

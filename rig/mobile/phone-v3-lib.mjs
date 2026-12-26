@@ -218,9 +218,10 @@ export function sourceChecks(ok, repo = ".") {
  *   fc.delay   ms to hold each answer
  */
 export async function feedControl(ctx) {
-  const fc = { mode: "pass", change: null, delay: 0, reads: 0 };
+  const fc = { mode: "pass", change: null, delay: 0, reads: 0, listReads: 0 };
   await ctx.route(/\/digital-wall\/api\/timeline\/flights/, async (route) => {
-    fc.reads += 1;
+    // the Flights list's own read (list=true, 2026-12-26) is counted apart: `reads` stays the timeline's feed
+    if (/[?&]list=true/.test(route.request().url())) fc.listReads += 1; else fc.reads += 1;
     if (fc.delay) await new Promise((r) => setTimeout(r, fc.delay));
     if (fc.mode === "fail") return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: "rig: the wall is down" }) });
     try {

@@ -82,8 +82,10 @@ let sA = await grant(A.email);
 // 1. approved, different scopes. A's row STORES the five switches retired on 2026-11-15, written with the service key
 //    the way a row approved before that day holds them (no migration empties it); B's row stores none.
 const RETIRED_2026_11_15 = ["service_status", "notam_check_status", "limitations", "important", "caa"];
-await approve(A, A_REGS.map((value) => ({ kind: "registration", value })), ["flight_board", "weather", "notams", ...RETIRED_2026_11_15], "names");
-await approve(Bc, [{ kind: "operator", value: "cwy-cwy" }], ["flight_board", "weather", "notams"], "documents", true);
+// (2026-12-26) A's row also stores the retired "airport_search": it must not open the new Airport search, whose key is
+// "airports" and which only B has.
+await approve(A, A_REGS.map((value) => ({ kind: "registration", value })), ["flight_board", "weather", "notams", ...RETIRED_2026_11_15, "airport_search"], "names");
+await approve(Bc, [{ kind: "operator", value: "cwy-cwy" }], ["flight_board", "weather", "notams", "airports"], "documents", true);
 sA = await grant(A.email); let sB = await grant(Bc.email);
 
 const boardOf = async (s) => { const r = await ask(s, "/digital-wall/api/timeline/flights?allOperators=true"); const groups = r.json?.aircraft ?? []; return { status: r.status, groups, oprs: [...new Set(groups.map((g) => g.oprId))], regs: [...new Set(groups.map((g) => g.registration))], flights: groups.flatMap((g) => g.flights ?? []) }; };
@@ -164,6 +166,24 @@ const SYNC_STATUS_KEYS = ["healthy", "lastSyncTimestamp", "live", "ok", "updated
   ok(staffSync.status === 200 && Object.keys(staffSync.json ?? {}).some((k) => !SYNC_STATUS_KEYS.includes(k)), "control: staff's sync status carries more than the five fields (the client's answer is a cut)", `${staffSync.status} ${Object.keys(staffSync.json ?? {}).length} keys`);
 }
 
+// 3c. Airport search (2026-12-26): three reads behind the client's own switch. A (the retired airport_search stored,
+//     the new switch off) is answered the one 404 sentence; B (switch on) reads any airport, cut to a client's fields.
+const AIRPORT_READS = ["/api/airport-lookup?q=EVRA", "/api/airport-info?icao=EVRA", "/api/aip-pdf?icao=EVRA"];
+{
+  for (const p of AIRPORT_READS) { const r = await ask(sA, `/digital-wall${p}`); ok(r.status === 404 && r.json?.ok === false && r.json?.error === NOT_ON_ACCOUNT, `A (Airport search off, the retired airport_search stored) → GET ${p.split("?")[0]}: 404 "${NOT_ON_ACCOUNT}"`, `${r.status} ${r.text.slice(0, 80)}`); }
+  const lookB = await ask(sB, "/digital-wall/api/airport-lookup?q=EVRA"), infoB = await ask(sB, "/digital-wall/api/airport-info?icao=EVRA");
+  ok(lookB.status === 200 && (lookB.json?.airports ?? []).some((a) => a.icao === "EVRA"), "B (Airport search on) → the search finds EVRA", `${lookB.status} ${(lookB.json?.airports ?? []).length}`);
+  ok(infoB.status === 200 && Object.keys(infoB.json ?? {}).sort().join(",") === "aip,country,iata,icao,name,notams,ok,readAt,weather" && Object.keys(infoB.json.aip).sort().join(",") === "available,cached", "B → one airport: nine fields, the AD 2 part two flags only", `${infoB.status} ${Object.keys(infoB.json ?? {}).join(",")}`);
+  const far = await ask(sB, "/digital-wall/api/airport-info?icao=KJFK");
+  ok(far.status === 200 && far.json?.icao === "KJFK", "B → an airport none of their flights touch (KJFK): answered too, that is what the switch is for", far.status);
+  const pdfB = await ask(sB, "/digital-wall/api/aip-pdf?icao=EVRA");
+  ok(infoB.json?.aip?.available && infoB.json?.aip?.cached ? pdfB.status === 200 : pdfB.status === 404, "B → the AD 2 PDF: opens when we hold a copy, 404 when we do not (never a download started for a client)", `${pdfB.status} held ${Boolean(infoB.json?.aip?.cached)}`);
+  const opsB = []; for (const p of OPS_ONLY_READS) opsB.push(`${p} ${(await ask(sB, `/digital-wall${p}`)).status}`);
+  ok(opsB.every((x) => / 404$/.test(x)), "B, with Airport search on → the five ops-only reads: still 404", opsB.join(" | "));
+  const staffAp = []; for (const p of AIRPORT_READS.slice(0, 2)) staffAp.push(`${p.split("?")[0]} ${(await ask(staff, `/digital-wall${p}`)).status}`);
+  ok(staffAp.every((x) => / 200$/.test(x)), "control: staff read the search and the airport (A's 404 is a refusal, not a dead path)", staffAp.join(" | "));
+}
+
 // 4. everything else is 404 for a client
 for (const [what, path, init] of [
   ["portal /dashboard", "/dashboard"], ["portal /aip/EVRA", "/aip/EVRA"], ["portal /m/wall", "/m/wall"], ["portal /admin/users", "/admin/users"],
@@ -189,7 +209,7 @@ const meStaff = await ask(staff, "/api/client/me"); ok(meStaff.status === 404, "
 
 // 5. THE FORGERY: A writes admin, approval and B's operator into their own metadata, refreshes, tries again
 {
-  const w = await setOwnMeta(sA, { role: "admin", roles: ["admin", "developer"], is_admin: true, is_developer: true, is_approved: true, client_status: "approved", scope: [{ kind: "operator", value: "cwy-cwy" }], switches: ["flight_board", "documents", ...RETIRED_2026_11_15], passenger_level: "documents" });
+  const w = await setOwnMeta(sA, { role: "admin", roles: ["admin", "developer"], is_admin: true, is_developer: true, is_approved: true, client_status: "approved", scope: [{ kind: "operator", value: "cwy-cwy" }], switches: ["flight_board", "documents", "airports", ...RETIRED_2026_11_15], passenger_level: "documents" });
   ok(w.ok, "Supabase accepts A's own user_metadata write (the services must not believe a word of it)", w.status);
   sA = await (await fetch(`${SB}/auth/v1/token?grant_type=refresh_token`, { method: "POST", headers: { apikey: ANON, "content-type": "application/json" }, body: JSON.stringify({ refresh_token: sA.refresh_token }) })).json();
   const b2 = await boardOf(sA); ok(b2.status === 200 && b2.regs.join(",") === "LY-TST", "after the forgery · A's board: still only LY-TST", b2.regs.join(","));
@@ -201,6 +221,8 @@ const meStaff = await ask(staff, "/api/client/me"); ok(meStaff.status === 404, "
   const c2 = await ask(sA, "/digital-wall/api/display/clocks", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ clocks: [] }) }); ok(c2.status === 404, "after the forgery · a wall write: still 404", c2.status);
   const o2 = []; for (const p of OPS_ONLY_READS) o2.push(`${p} ${(await ask(sA, `/digital-wall${p}`)).status}`);
   ok(o2.every((x) => / 404$/.test(x)), "after the forgery (the retired switches written into their own metadata too) · the five ops-only reads: still 404", o2.join(" | "));
+  const a2 = []; for (const p of AIRPORT_READS) a2.push(`${p.split("?")[0]} ${(await ask(sA, `/digital-wall${p}`)).status}`);
+  ok(a2.every((x) => / 404$/.test(x)), "after the forgery (Airport search written into their own metadata) · the three airport reads: still 404", a2.join(" | "));
   await setOwnMeta(sA, { role: null, roles: null, is_admin: null, is_developer: null, is_approved: null, client_status: null, scope: null, switches: null, passenger_level: null });
 }
 

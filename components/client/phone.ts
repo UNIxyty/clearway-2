@@ -15,6 +15,7 @@ export function phoneTarget(pathname: string): string | null {
   if (p === "/client" || p === "/client/start") return PHONE_APP;
   if (p === "/client/flights") return `${PHONE_APP}?view=flights`;
   if (p === "/client/account") return `${PHONE_APP}#account`;
+  if (p === "/client/airports") return `${PHONE_APP}#airports`;   // the phone app opens Airport info only with the switch
   return null;
 }
 
@@ -42,7 +43,7 @@ export function goPhone(pathname: string): boolean {
 export const PHONE_GO_SCRIPT = `(function(){try{var w=window;try{if(window.top&&window.top.location.href)w=window.top}catch(e){w=window}
 if(!w.matchMedia('(max-width: ${PHONE_MAX}px)').matches)return;
 var p=location.pathname.replace(/\\/+$/,'');
-var to=(p==='/client'||p==='/client/start')?'${PHONE_APP}':p==='/client/flights'?'${PHONE_APP}?view=flights':p==='/client/account'?'${PHONE_APP}#account':'';
+var to=(p==='/client'||p==='/client/start')?'${PHONE_APP}':p==='/client/flights'?'${PHONE_APP}?view=flights':p==='/client/account'?'${PHONE_APP}#account':p==='/client/airports'?'${PHONE_APP}#airports':'';
 if(!to)return;
 var now=Date.now();var seen=JSON.parse(sessionStorage.getItem('${KEY}')||'[]').filter(function(t){return now-t<15000});
 if(seen.length>=3)return;

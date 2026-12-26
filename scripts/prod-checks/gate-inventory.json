@@ -1363,6 +1363,14 @@
   {
    "kind": "page",
    "method": "GET",
+   "route": "/client/airports",
+   "file": "app/client/(watch)/airports/page.tsx",
+   "ungated": false,
+   "onList": true
+  },
+  {
+   "kind": "page",
+   "method": "GET",
    "route": "/client/flights",
    "file": "app/client/(watch)/flights/page.tsx",
    "ungated": false,
@@ -2211,13 +2219,13 @@
     {
      "method": "GET",
      "path": "/api/airport-lookup",
-     "clientMay": false,
+     "clientMay": true,
      "public": false
     },
     {
      "method": "GET",
      "path": "/api/airport-info",
-     "clientMay": false,
+     "clientMay": true,
      "public": false
     },
     {
@@ -2247,7 +2255,7 @@
     {
      "method": "GET",
      "path": "/api/aip-pdf",
-     "clientMay": false,
+     "clientMay": true,
      "public": false
     },
     {
@@ -3396,8 +3404,32 @@
   "weather",
   "notams",
   "radar",
-  "services"
+  "services",
+  "airports"
  ],
+ "clientReads": {
+  "/api/health": null,
+  "/api/users/me": null,
+  "/api/user": null,
+  "/api/display/clocks": null,
+  "/api/stream": null,
+  "/api/timeline/flights": "flight_board",
+  "/api/flights/normalized": "flight_board",
+  "/api/flights/data": "flight_board",
+  "/api/upcoming/flights": "flight_board",
+  "/api/timeline/aircraft": "flight_board",
+  "/api/aircraft/schedule": "flight_board",
+  "/api/flight-info": "flight_board",
+  "/api/geo/coords": "radar",
+  "/api/flight-services": "services",
+  "/api/flight-passengers": "passengers",
+  "/api/timeline/sync-status": "flight_board",
+  "/api/airport-lookup": "airports",
+  "/api/airport-info": "airports",
+  "/api/aip-pdf": "airports",
+  "/api/client/view": null,
+  "/api/phone/prefs": null
+ },
  "clientFlight": {
   "fields": [
    "flightNid",

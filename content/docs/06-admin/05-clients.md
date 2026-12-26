@@ -26,12 +26,16 @@ Requests arrive from **Ask for access** on the sign-in page, with the person's n
    **trip number** (only those trips). Any mix. A suggestion appears when a Leon operator has the same name as the
    company. The line under the list counts the flights that match in the next 7 days.
    Note: without a scope the client sees no flights, and **Approve** stays disabled.
-4. **Access · what they see of those flights.** There are five switches. Four start on: Flight board, Weather,
+4. **Access · what they see of those flights.** There are six switches. Four start on: Flight board, Weather,
    NOTAM information, Flight radar. Turn off what they should not see. **Flight board is required.**
    The fifth, **Service status**, starts off. When you turn it on, the client sees each flight's services as
    confirmed, in process or pending. The list is filtered: no internal notes, no Leon request numbers, and no
    ops-only items (NOTAM, weather, flight plans, briefing, GENDEC and the like). Permits show the country, the
    permit number and the status.
+   The sixth, **Airport search**, also starts off. When you turn it on, the client can search any airport and see
+   its weather (METAR and TAF), its NOTAMs and its AIP page. They get an **Airports** item in their sidebar,
+   **Airport info** on the phone, and the same view when they tap an airport of a flight. They see nothing of the
+   ops room's work with it: no NOTAM check, no limitations, no AIP library.
 5. **Passenger details**, apart from the rest: **Off**, **Names and seats**, or **Names and documents**. Documents
    open one passenger at a time, close after 30 seconds and are logged — choosing it asks you to confirm the client is
    the operator, or that written consent is held.
@@ -43,7 +47,7 @@ To turn a request down, press **Refuse** and write a note the person will see on
 ## Change a client
 Roles: Admin and Developer by default
 
-1. Under **Approved clients**, find the row. Reading across shows one client: scope chips, the five dots (filled for
+1. Under **Approved clients**, find the row. Reading across shows one client: scope chips, the six dots (filled for
    on), the passenger chip, when and by whom they were granted.
 2. Press **Change**. The same editor opens with their current scope and switches; what you change is marked **CHANGED**
    and the footer lists the difference.

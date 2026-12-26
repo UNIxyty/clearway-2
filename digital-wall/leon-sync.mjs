@@ -159,8 +159,11 @@ const WINDOW_CHECK_STALE_MS = 10 * 60 * 1000; // no completed check for this lon
 // only arrived when Leon marked it modified. A schedule nobody edits (KlasJet's LY51xx legs, created 13 Jan 2026)
 // fell off the end: 30 days after the first sync every untouched flight beyond the edge was missing (276 klj +
 // 4 cwy-cwy on 2026-10-06). Every ROLLING_HORIZON_EVERY_N_CYCLES-th cycle (~6 h, and on the first cycle after a
-// start) each operator re-pulls [now, now + 30 d], UPSERT ONLY, so the 30-day horizon rolls with the clock.
-const ROLLING_HORIZON_DAYS = 30;
+// start) each operator re-pulls [now, now + ROLLING_HORIZON_DAYS], UPSERT ONLY, so the horizon rolls with the clock.
+// 60 since 2026-12-26: the phone's and the client's Flights lists show every future flight up to 60 days ahead ("All").
+// Leon is asked in 10-day pieces, so this is 6 requests per operator every ~6 h instead of 3: about half a request
+// more per operator and hour, in the slow pull, never in the fast loop.
+const ROLLING_HORIZON_DAYS = 60;
 const ROLLING_HORIZON_EVERY_N_CYCLES = 180;
 
 // Hard cap for one whole sync cycle (all operators). 9 operators with
@@ -1764,7 +1767,7 @@ export class LeonTimelineService {
   async initialSync(oprId = this.operatorId) {
     const now = new Date();
     const start = parseDate(process.env.LEON_SYNC_RANGE_START) ?? addDays(now, -7);
-    const end = parseDate(process.env.LEON_SYNC_RANGE_END) ?? addDays(now, 30);
+    const end = parseDate(process.env.LEON_SYNC_RANGE_END) ?? addDays(now, ROLLING_HORIZON_DAYS);
     const checkpointBeforeStart = new Date().toISOString();
     const selection = await this.resolveFlightSelection(oprId);
     const checklistDefs = await this.ensureChecklistDefs(oprId);

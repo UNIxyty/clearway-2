@@ -4,7 +4,7 @@
 // A flight opens in a panel docked beside the page on a wide screen. Operators & aircraft is the view filter (saved
 // on the account). Nothing here decides what the client may see: the wall backend already cut every answer to their
 // scope, and sends no limitations, important notices, CAA details or ops checks to a client at all.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import ClientTimeline, { opsSidebarWidth } from './ClientTimeline';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { flattenFlights, hmZ } from '../components/mobile/mobileUtil';
@@ -55,9 +55,15 @@ function OperatorsPanel({ aircraft, hidden, setHidden, saveFailed, onClose }) {
   );
 }
 
+// Airport search (2026-12-26): its own small file, asked for only when a client with the switch opens an airport
+const AirportView = lazy(() => import('./ClientAirports').then((m) => ({ default: m.AirportView })));
+
 function FlightPanelBody({ p, me, names }) {
   const info = useFlightInfo(p);
-  return <ClientFlightBody p={p} me={me} names={names} info={info} />;
+  const [ap, setAp] = useState(null);   // the airport opened from this flight (only with the Airport search switch)
+  useEffect(() => { setAp(null); }, [p.id]);
+  if (ap) return <Suspense fallback={<p className="cwc-muted">Reading…</p>}><AirportView icao={ap} known={{ name: names[ap] || '' }} onBack={() => setAp(null)} /></Suspense>;
+  return <ClientFlightBody p={p} me={me} names={names} info={info} onAirport={setAp} />;
 }
 
 function FlightPanel({ p, me, names, acType = '', onClose }) {
@@ -81,7 +87,7 @@ function Empty({ kind, icon, title, line, children, box = false, style }) {
   );
 }
 
-export default function ClientDesk({ page, me, prefs, setHidden, hideSaveFailed = false, aircraft, visible, windowStartUtc, windowEndUtc, clocks, loadedOnce, error, feed, onReload, settings }) {
+export default function ClientDesk({ page, me, prefs, setHidden, hideSaveFailed = false, aircraft, visible, listVisible = null, windowStartUtc, windowEndUtc, clocks, loadedOnce, error, feed, onReload, settings }) {
   const view0 = readView();
   const [q, setQ] = useState(() => view0.q || '');
   const [panel, setPanel] = useState(false);
@@ -90,8 +96,10 @@ export default function ClientDesk({ page, me, prefs, setHidden, hideSaveFailed 
   useEffect(() => { writeView({ q }); }, [q]);
   useEffect(() => { const t = setInterval(() => setNowMs(Date.now()), 30_000); return () => clearInterval(t); }, []);
 
-  const all = useMemo(() => flattenFlights(visible), [visible]);
-  const flights = useMemo(() => all.slice().sort((a, b) => a.delayedStartUtcMs - b.delayedStartUtcMs), [all]);
+  // the Flights page reads the whole week (listVisible); the Timeline keeps the ops page's own window
+  const all = useMemo(() => flattenFlights(page === 'flights' ? listVisible ?? visible : visible), [page, listVisible, visible]);
+  // the list's read starts a day back (a flight in the air over midnight): a flight of an earlier day that has ended is not listed
+  const flights = useMemo(() => all.filter((f) => page !== 'flights' || dayIndex(f.delayedStartUtcMs, nowMs) >= 0 || !(Number.isFinite(f.endUtcMs) && f.endUtcMs < nowMs)).sort((a, b) => a.delayedStartUtcMs - b.delayedStartUtcMs), [all, page, nowMs]);
   const openF = openId ? flights.find((f) => f.id === openId) || null : null;
   const names = useMemo(() => { const m = {}; for (const f of all) { if (f.depName) m[f.dep] = f.depName; if (f.arrName) m[f.arr] = f.arrName; } return m; }, [all]);
   const grants = useMemo(() => groupOperators(aircraft), [aircraft]);

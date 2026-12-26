@@ -56,8 +56,9 @@ const PARENT = { operators: 'more', aircraft: 'more', caa: 'more', reports: 'mor
  * history entry ("#name"), so the phone's own Back closes it; the old tab addresses (#notam #limits #important #more)
  * and #account open their page. A name this role may not open is never put on the stack.
  */
-function usePages(role) {
-  const valid = useCallback((n) => COMMON_PAGES.includes(n) || (role === 'staff' && STAFF_PAGES.includes(n)), [role]);
+function usePages(role, airportsOn = false) {
+  // Airport info is staff's, and a client's only with their Airport search switch (2026-12-26)
+  const valid = useCallback((n) => COMMON_PAGES.includes(n) || (role === 'staff' && STAFF_PAGES.includes(n)) || (airportsOn && n === 'airports'), [role, airportsOn]);
   const chain = useCallback((name) => {
     if (!valid(name)) return [];
     const out = [name];
@@ -169,11 +170,16 @@ function Phone({ role, user, themeApi, signedOut }) {
     saveAccount({ listSpan: v }).catch(() => setSpanNote('That choice could not be saved on your account. It is back as it was.'));
   }, [saveAccount, setPrefs]);
   const data = usePhoneData(role, span);
-  const { aircraft, limitations, error, loadedOnce, dataUpdatedAt, lastTry, denied, roomClocks, notamState, setNotamState, reload, me: portalMe, clientPrefs, clientPrefsState, saveClientPrefs } = data;
+  const { aircraft, listAircraft, limitations, error, loadedOnce, dataUpdatedAt, lastTry, denied, roomClocks, notamState, setNotamState, reload, me: portalMe, clientPrefs, clientPrefsState, saveClientPrefs } = data;
   const conn = useConnection(dataUpdatedAt);
   const nowMs = useMinute();
   useWakeLock(prefs.awake);
-  const pages = usePages(role);
+  // a client's Airport search switch (2026-12-26): the wall refuses the reads without it, whatever is drawn here
+  const airportsOn = role === 'client' && Array.isArray(portalMe?.switches) && portalMe.switches.includes('airports');
+  const pages = usePages(role, airportsOn);
+  // the desk's Airports address on a phone lands here as "#airports": opened once the account has said the switch is on
+  const wantAirports = useRef(hashName() === 'airports');
+  useEffect(() => { if (airportsOn && wantAirports.current) { wantAirports.current = false; pages.go('airports'); } }, [airportsOn, pages.go]);
 
   // ── what is shown: the role's flights, then this person's aircraft filter (staff: this visit only; client: saved)
   const [hiddenIds, setHiddenIds] = useState(() => new Set());
@@ -215,7 +221,9 @@ function Phone({ role, user, themeApi, signedOut }) {
   const rows = shown.filter((p) => p.arrMs >= win.start && p.depMs <= win.end);
 
   const [query, setQuery] = useState('');
-  const listed = useMemo(() => (query.trim() ? shown.filter((p) => matchesQuery(p.raw, query)) : shown), [shown, query]);
+  // the Flights list has its own, longer read (its span); the same aircraft filter applies
+  const listShown = useMemo(() => flightsOf(staff ? listAircraft.filter((a) => !hiddenIds.has(a.id)) : applyHidden(listAircraft, hidden), nowMs), [staff, listAircraft, hiddenIds, hidden, nowMs]);
+  const listed = useMemo(() => (query.trim() ? listShown.filter((p) => matchesQuery(p.raw, query)) : listShown), [listShown, query]);
   const days = useMemo(() => groupDays(listed, nowMs, span), [listed, nowMs, span]);
   const total = days.reduce((n, d) => n + d.flights.length, 0);
 
@@ -243,7 +251,9 @@ function Phone({ role, user, themeApi, signedOut }) {
   const [sheet, setSheet] = useState(() => (hashName() === 'notifications' ? 'notif' : null));
   const closeSheet = useCallback(() => setSheet(null), []);
   const [openId, setOpenId] = useState(() => param('flight') || null);
-  const found = openId ? scopeFlights.find((p) => String(p.id) === String(openId)) || null : null;
+  // a flight of the Flights list may lie beyond the timeline's own read (days ahead): it opens all the same
+  const listScope = useMemo(() => flightsOf(listAircraft, nowMs), [listAircraft, nowMs]);
+  const found = openId ? scopeFlights.find((p) => String(p.id) === String(openId)) || listScope.find((p) => String(p.id) === String(openId)) || null : null;
   const foundCs = found?.cs || '';
   const has = Boolean(found);
   const lastOpen = useRef(null);
@@ -355,7 +365,7 @@ function Phone({ role, user, themeApi, signedOut }) {
   }
   let listEmpty = null;
   if (state === 'ok' && total === 0) {
-    const anyUnsearched = query.trim() ? groupDays(shown, nowMs, span).length > 0 : false;
+    const anyUnsearched = query.trim() ? groupDays(listShown, nowMs, span).length > 0 : false;
     const wider = span === 'day' ? { action: 'Show the week', onAction: () => pickSpan('week') } : span === 'week' ? { action: 'Show all', onAction: () => pickSpan('all') } : { action: 'Open timeline', onAction: () => switchView('timeline') };
     if (anyUnsearched) listEmpty = <Msg data-empty="search" title={`No flights match “${query.trim()}”`} body={`Search looks at callsign, registration and both airports, among the flights ${spanWords(span)}.`} action="Clear search" onAction={() => setQuery('')} />;
     else if (noFleet) listEmpty = <Msg data-empty={noFleet.kind} title={noFleet.title} body={noFleet.line} />;
@@ -367,12 +377,14 @@ function Phone({ role, user, themeApi, signedOut }) {
   const rail = [
     { key: 'timeline', icon: 'align-left', label: 'Timeline', active: view === 'timeline', onClick: () => switchView('timeline') },
     { key: 'flights', icon: 'list', label: 'Flights', active: view === 'flights', onClick: () => switchView('flights') },
-    // v4: ONE Settings entry, with Account inside it. Airport info (any airport's weather and NOTAMs) is staff's: a
-    // client's account reads weather and NOTAMs for the airports of their own flights only, on the flight.
+    // v4: ONE Settings entry, with Account inside it. Airport info (any airport's weather and NOTAMs) is staff's, and a
+    // client's only with their Airport search switch; without it a client reads weather and NOTAMs on their flights only.
     ...(staff
       ? [{ key: 'airports', icon: 'tower-control', label: 'Airport info', active: false, onClick: () => go('airports') },
         { key: 'menu', icon: 'menu', label: 'NOTAM check, Limits, Important, More, Settings', active: false, onClick: () => setSheet('menu') }]
-      : [{ key: 'settings', icon: 'settings', label: 'Settings', active: false, onClick: () => go('settings') }]),
+      : [{ key: 'settings', icon: 'settings', label: 'Settings', active: false, onClick: () => go('settings') },
+        // a client with the Airport search switch: Airport info, under the settings button
+        ...(airportsOn ? [{ key: 'airports', icon: 'tower-control', label: 'Airport info', active: false, onClick: () => go('airports') }] : [])]),
   ];
   const pad = rail.length * 48 + 24;   // room under the timeline's last lane, where the rail floats (the Flights list stands beside the rail instead)
   let menuRows = [];
@@ -446,7 +458,7 @@ function Phone({ role, user, themeApi, signedOut }) {
 
       {pages.stack.map((name, i) => (
         <ErrorBoundary key={`${i}:${name}`} where={`phone/outer/${name}`} resetKey={name} fallback={(retry) => <Failed z={25} title="Couldn’t show this page" onRetry={retry} leave="Back" onLeave={pages.back} />}>
-          {staff && name === 'airports' ? <Suspense fallback={<PageWait />}><AirportsPage ctx={ctx} /></Suspense>
+          {(staff || airportsOn) && name === 'airports' ? <Suspense fallback={<PageWait />}><AirportsPage ctx={ctx} /></Suspense>
             : staff && STAFF_PAGES.includes(name)
             ? <Suspense fallback={<PageWait />}><StaffPage name={name} ctx={ctx} /></Suspense>
             : COMMON_PAGES.includes(name) ? <CommonPage name={name} ctx={ctx} /> : null}

@@ -1,9 +1,10 @@
 // The Airport sheet (design "Mobile Airport Sheet v4", 2026-12-13): one airport's weather and NOTAMs. Opened by a tap
 // on an airport of a flight (core/Flight.jsx) and from Airport info (pages/airports.jsx, staff). One scroll: the METAR
 // and the TAF as published, then the NOTAMs in force: expired ones never (shared/notam-parse.mjs prepareNotams drops them), and an
-// old list says so with "Fetch again". Staff also get the airport's own AD 2 PDF from our cache ("AIP"); when we hold
-// none the button is disabled and says so. Weather and NOTAM text carry ops' keyword colours (components/WxText).
-// Both roles download this file: nothing staff-only is drawn unless `staff` says so, and a client is never given `aip`.
+// old list says so with "Fetch again". Staff, and a client with the Airport search switch, also get the airport's own
+// AD 2 PDF from our cache ("AIP"); when we hold none the button is disabled and says so. Weather and NOTAM text carry ops' keyword colours (components/WxText).
+// Both roles download this file: nothing staff-only is drawn unless `staff` says so, and `aip` is given only to those
+// who may open the PDF (the wall answers a client without the switch 404).
 import { useMemo } from 'react';
 import { buildApiUrl } from '../../services/timelineApi';
 import { validityText } from '../../../../shared/notam-parse.mjs';
@@ -152,7 +153,7 @@ export default function AirportSheet({ code, iata, name, country, loading, faile
   }
   // staff: the airport's own AD 2 PDF, from our cache only (never a fetch that could start a scrape). The button keeps
   // its place when we hold none (dashed, grey, "No AIP PDF"), so the sheet does not jump between airports.
-  const aipBar = staff && aip !== undefined ? (
+  const aipBar = aip !== undefined ? (
     <div style={{ flex: 'none', padding: '0 16px 12px', display: 'flex', alignItems: 'center', gap: 12 }}>
       {hasAip ? (
         <>

@@ -32,6 +32,12 @@ export const CLIENT_READS = {
   "/api/flight-services": "services", // one of THEIR flights' service status, the filtered list only (2026-12-13; cut in scopePayload)
   "/api/flight-passengers": "passengers", // the names of one of THEIR flights' passengers; "passengers" is the level, not a switch (see clientReadRefusal)
   "/api/timeline/sync-status": "flight_board", // is the feed live (cut to four fields below): every client is told when it is not (2026-11-15; its own switch is retired)
+  // Airport search (2026-12-26): only with the client's Airport search switch. Any airport by code or name, its weather
+  // (cut to CLIENT_WEATHER_FIELDS), its NOTAMs as a flight's are given, and its own AD 2 PDF when we hold a copy
+  // (server.mjs answers 404 otherwise: a client's read never starts a download). Nothing of ops comes with these.
+  "/api/airport-lookup": "airports",
+  "/api/airport-info": "airports",
+  "/api/aip-pdf": "airports",
   "/api/client/view": null,       // the look of their own timeline (sizing, colours, font): read here, written by CLIENT_WRITES
   "/api/phone/prefs": null,       // their own phone settings that follow the account (the Flights list's Day · Week · All, 2026-12-13); answered in the client block
 };
@@ -161,6 +167,15 @@ export function scopePayload({ pathname, payload, scope, timelineService }) {
       const r = payload.filtered?.route ?? {};
       return { ok: true, filtered: { ...services, route: { adep: r.adep == null ? null : String(r.adep), ades: r.ades == null ? null : String(r.ades) } }, readAt: payload.readAt ?? null };
     }
+    case "/api/airport-info": {
+      // one airport as a client's (2026-12-26), rebuilt field by field: the codes and names, the weather as a flight's
+      // (clientWeather), the NOTAM answer as a flight's, and two flags about the AD 2 PDF. Nothing else leaves.
+      const p = payload ?? {};
+      return { ok: p.ok === true, icao: String(p.icao ?? ""), iata: p.iata == null ? null : String(p.iata), name: String(p.name ?? ""), country: String(p.country ?? ""),
+        notams: p.notams ?? null, weather: clientWeather(p.weather), aip: clientAip(p.aip), readAt: p.readAt ?? null };
+    }
+    case "/api/airport-lookup":
+      return { ok: payload?.ok === true, ...(payload?.q !== undefined ? { q: String(payload.q) } : {}), airports: (Array.isArray(payload?.airports) ? payload.airports : []).map((a) => ({ icao: String(a.icao ?? ""), iata: a.iata == null ? "" : String(a.iata), name: String(a.name ?? ""), country: String(a.country ?? "") })) };
     case "/api/timeline/sync-status":
       // is the flight data live, and when was it last brought up to date: the two things a client's page says
       // (2026-11-09); nothing about operators, errors, storage or the cache
@@ -179,7 +194,7 @@ export function flightInfoForClient(found, scope) {
   return {
     notams: hasSwitch(scope, "notams"),
     weather: hasSwitch(scope, "weather"),
-    aip: hasSwitch(scope, "documents"),
+    aip: hasSwitch(scope, "airports"),   // whether each airport has an AD 2 PDF in our cache (2026-12-26); two flags, no path
     radar: hasSwitch(scope, "radar"),
   };
 }
@@ -190,6 +205,8 @@ export function flightInfoForClient(found, scope) {
  * part of it since the client's flight panel shows them with ops' keyword colours; nothing else is new, and a field
  * the weather entry gains later does not reach a client until it is added here.
  */
+/** What a client is told of an airport's AD 2 PDF: whether there is one and whether we hold it. Never a path or a source. */
+export const clientAip = (a) => ({ available: Boolean(a?.available), cached: Boolean(a?.cached) });
 export const CLIENT_WEATHER_FIELDS = ["category", "station", "windDegrees", "windSpeedKts", "windGustKts", "visibilityMeters", "visibilityMiles", "ceilingFeet", "temperatureC", "dewpointC", "qnhHpa", "humidityPercent", "observed", "rawText", "tafText", "tafFailed", "noData", "error", "fetchedAt"];
 export function clientWeather(w) {
   if (!w || typeof w !== "object") return w ?? null;

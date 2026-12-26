@@ -35,17 +35,28 @@ const RETIRED_2026_11_10 = ["airport_search", "documents"], RETIRED_2026_11_15 =
 const RETIRED = [...RETIRED_2026_11_10, ...RETIRED_2026_11_15];
 const few = new Set(["flight_board", "weather"]), all = new Set(ACTIVE_SWITCHES.map((w) => w.key)), old = new Set([...few, ...RETIRED]);
 ok(["/client", "/client/flights", "/client/account", "/client/start"].every((p) => clientMayReach(p, "GET", few).ok) && clientMayReach("/api/client/me", "GET", few).ok && clientMayReach("/api/client/prefs", "GET", few).ok && clientMayReach("/api/client/prefs", "PUT", few).ok && clientMayReach("/api/client/account/password", "POST", few).ok && !clientMayReach("/api/auth/password/reset", "POST", few).ok, "Timeline, Flights, Account, the start page, their standing, their preferences and their password: every approved client (the public auth routes are not a client's)");
-ok(["/client/airports", "/client/documents"].every((p) => !clientMayReach(p, "GET", few).ok && !clientMayReach(p, "GET", all).ok && !clientMayReach(p, "GET", old).ok), "Airports and Documents: on no list any more, with the old switches or every switch");
+ok(!clientMayReach("/client/documents", "GET", few).ok && !clientMayReach("/client/documents", "GET", all).ok && !clientMayReach("/client/documents", "GET", old).ok, "Documents: on no list any more, with the old switches or every switch");
+// Airports (2026-12-26): a page again, behind the NEW Airport search switch only; the retired airport_search key opens nothing
+ok(!clientMayReach("/client/airports", "GET", few).ok && !clientMayReach("/client/airports", "GET", old).ok && !clientMayReach("/client/airports", "GET", new Set([...all].filter((k) => k !== "airports"))).ok && clientMayReach("/client/airports", "GET", new Set(["flight_board", "airports"])).ok && !clientMayReach("/client/airports/x", "GET", all).ok,
+  "Airports: reachable only with the Airport search switch; not with the required ones, every other switch, or the retired airport_search");
 ok(["/dashboard", "/aip", "/admin/users", "/api/search", "/api/admin/clients", "/api/client/me/../../admin", "/api/client/me/x", "/client/airports/x", "/client/start/x", "/clientx", "/client-requests", "/api/client/other", "/api/client/prefs/x", "/developer/inbox", "/files/x"].every((p) => !clientMayReach(p, "GET", all).ok) && !clientMayReach("/api/client/me", "POST", all).ok && !clientMayReach("/api/client/prefs", "POST", all).ok && !clientMayReach("/api/client/prefs", "DELETE", all).ok, "everything else is not on the list — staff pages, their APIs, look-alike addresses, other methods");
 const MENU = [{ path: "/client", label: "Timeline", icon: "chart-gantt" }, { path: "/client/flights", label: "Flights", icon: "plane" }, { path: "/client/account", label: "Account", icon: "circle-user" }, { path: "/client/settings", label: "Settings", icon: "sliders-horizontal" }];
-ok(JSON.stringify(clientMenu(few)) === JSON.stringify(MENU) && JSON.stringify(clientMenu(all)) === JSON.stringify(MENU) && JSON.stringify(clientMenu(new Set())) === JSON.stringify(MENU), "the menu: Timeline, Flights, Account, Settings for every client, whatever the switches; the start page is not an item");
+const MENU_AP = [MENU[0], MENU[1], { path: "/client/airports", label: "Airports", icon: "map-pin" }, MENU[2], MENU[3]];
+ok(JSON.stringify(clientMenu(few)) === JSON.stringify(MENU) && JSON.stringify(clientMenu(old)) === JSON.stringify(MENU) && JSON.stringify(clientMenu(new Set())) === JSON.stringify(MENU) && JSON.stringify(clientMenu(new Set([...all].filter((k) => k !== "airports")))) === JSON.stringify(MENU) && JSON.stringify(clientMenu(all)) === JSON.stringify(MENU_AP),
+  "the menu: Timeline, Flights, Account, Settings for every client; Airports joins it only with the Airport search switch; the start page is not an item");
 // the retired switches (2026-11-10)
-ok(JSON.stringify(RETIRED_SWITCH_KEYS.slice().sort()) === JSON.stringify(RETIRED.slice().sort()) && SWITCHES.filter((w) => w.retired === true).length === 7 && ACTIVE_SWITCHES.every((w) => !w.retired && !RETIRED_SWITCH_KEYS.includes(w.key)) && JSON.stringify(ACTIVE_SWITCHES.map((w) => w.key)) === JSON.stringify(["flight_board", "weather", "notams", "radar", "services"]), "the switches: seven are marked retired (documents, airport search, limitations, important, CAA, service status, NOTAM check status); the five active ones are Flight board, Weather, NOTAMs, Radar and Service status", `active ${ACTIVE_SWITCHES.map((w) => w.key).join(",")} · retired ${RETIRED_SWITCH_KEYS.join(",")}`);
+ok(JSON.stringify(RETIRED_SWITCH_KEYS.slice().sort()) === JSON.stringify(RETIRED.slice().sort()) && SWITCHES.filter((w) => w.retired === true).length === 7 && ACTIVE_SWITCHES.every((w) => !w.retired && !RETIRED_SWITCH_KEYS.includes(w.key)) && JSON.stringify(ACTIVE_SWITCHES.map((w) => w.key)) === JSON.stringify(["flight_board", "weather", "notams", "radar", "services", "airports"]), "the switches: seven are marked retired (documents, airport search, limitations, important, CAA, service status, NOTAM check status); the five active ones are Flight board, Weather, NOTAMs, Radar and Service status", `active ${ACTIVE_SWITCHES.map((w) => w.key).join(",")} · retired ${RETIRED_SWITCH_KEYS.join(",")}`);
 ok(JSON.stringify(normaliseSwitches(["flight_board", ...RETIRED, "weather"])) === JSON.stringify(["flight_board", "weather"]) && normaliseSwitches(RETIRED).length === 0, "normaliseSwitches drops every retired switch from an old row, and a row holding only retired ones holds nothing", normaliseSwitches(["flight_board", ...RETIRED, "weather"]).join(","));
 // the wall's own list agrees: none of the five ops-only reads is a client read under any switch, and no read is behind a retired switch
 const { CLIENT_READS, NOT_ON_ACCOUNT } = await import("../digital-wall/lib/client-scope.mjs");
 const { CLIENT_NEVER_PATHS, isNeverPath, neverPathsIn } = await import("./lib/bundle-sweep.mjs");
 ok(Object.keys(CLIENT_READS).every((p) => !isNeverPath(p)) && Object.values(CLIENT_READS).every((sw) => !RETIRED_SWITCH_KEYS.includes(sw)), "the wall's list of client reads holds none of the five ops-only reads (limitations ×2, important, CAA, NOTAM check), and no read is behind a retired switch", Object.entries(CLIENT_READS).filter(([p, sw]) => isNeverPath(p) || RETIRED_SWITCH_KEYS.includes(sw)).map(([p]) => p).join(" "));
+
+// Airport search (2026-12-26): exactly three wall reads are behind the switch, and nothing of the portal's own airport,
+// NOTAM or AIP addresses is on a client's list
+{ const behind = Object.entries(CLIENT_READS).filter(([, sw]) => sw === "airports").map(([p]) => p).sort();
+  ok(JSON.stringify(behind) === JSON.stringify(["/api/aip-pdf", "/api/airport-info", "/api/airport-lookup"]), "the wall's reads behind the Airport search switch are exactly three: the search, one airport's weather and NOTAMs, and its AD 2 PDF", behind.join(", "));
+  ok(["/api/aip/resolve", "/api/notams", "/api/airports/search", "/api/search", "/aip", "/aip/library", "/api/aip/pdf"].every((p) => !clientMayReach(p, "GET", all).ok), "…and none of the portal's own airport, NOTAM or AIP addresses opens with it"); }
 
 // ── 2. the portal's addresses, from app/ ──
 const routes = [];
@@ -254,6 +265,66 @@ try {
   ok(wallRes.every(([, st5, said]) => st5 === 404 && said), `the wall's Limitations, Important, CAA and NOTAM check reads stay 404 "${NOT_ON_ACCOUNT.error}" with the retired switches on the row`, wallRes.map(([p, st5, said]) => `${p} ${st5}${said ? "" : " (other words)"}`).join(" · "));
   const flightsStill = await get("/digital-wall/api/timeline/flights?allOperators=true");
   ok(flightsStill.status === 200, "control: the same client, the same way, still reads their flights", flightsStill.status);
+
+  // ── 8. Airport search (2026-12-26): off, none of it exists; on, the search, the airport and its PDF, and nothing more ──
+  {
+    const wall = async (p2, init) => { const r8 = await get(`/digital-wall${p2}`, init); let j8 = null; try { j8 = JSON.parse(r8.text); } catch { /* not JSON */ } return { status: r8.status, j: j8, text: r8.text }; };
+    const notTheirs = (r8) => r8.status === 404 && r8.j?.error === NOT_ON_ACCOUNT.error && Object.keys(r8.j ?? {}).sort().join() === "error,ok";
+    const READS = ["/api/airport-lookup?q=EVRA", "/api/airport-lookup?codes=EVRA", "/api/airport-info?icao=EVRA", "/api/aip-pdf?icao=EVRA"];
+    const off = await Promise.all(READS.map(wall));
+    ok(off.every(notTheirs) && (await get("/client/airports")).status === 404, `switch off: the search, the airport, its PDF and the Airports page all answer 404 "${NOT_ON_ACCOUNT.error}"`, off.map((r8, i) => `${READS[i]} ${r8.status}`).join(" · "));
+    await svc(`/rest/v1/clients?id=eq.${rowId}`, { method: "PATCH", body: JSON.stringify({ switches: ["flight_board", "weather", "airports"] }) });
+    await new Promise((r2) => setTimeout(r2, 11_000));   // the scope is cached ten seconds
+    const pageOn = await get("/client/airports");
+    ok(pageOn.status === 200 && /data-menu="\/client \/client\/flights \/client\/airports \/client\/account \/client\/settings"/.test(pageOn.text) && /data-client-frame/.test(pageOn.text), "switch on: the Airports page opens, in the menu between Flights and Account", `${pageOn.status} ${/data-menu="([^"]*)"/.exec(pageOn.text)?.[1]}`);
+    const look = await wall("/api/airport-lookup?q=EVRA");
+    ok(look.status === 200 && look.j?.ok === true && look.j.airports.some((a8) => a8.icao === "EVRA") && Object.keys(look.j).sort().join() === "airports,ok,q" && look.j.airports.every((a8) => Object.keys(a8).sort().join() === "country,iata,icao,name"), "the search answers with airports of four fields each (code, IATA, name, country)", look.text.slice(0, 160));
+    const { CLIENT_WEATHER_FIELDS } = await import("../digital-wall/lib/client-scope.mjs");
+    const info = await wall("/api/airport-info?icao=EVRA");
+    const wx = info.j?.weather && typeof info.j.weather === "object" ? Object.keys(info.j.weather) : [];
+    ok(info.status === 200 && Object.keys(info.j ?? {}).sort().join() === "aip,country,iata,icao,name,notams,ok,readAt,weather" && Object.keys(info.j.aip).sort().join() === "available,cached" && wx.every((k) => CLIENT_WEATHER_FIELDS.includes(k)),
+      "one airport answers with nine fields: the weather as a flight's, the NOTAM answer, and two flags about the AD 2 PDF (no path, no source)", `${info.status} ${Object.keys(info.j ?? {}).join(",")} · aip ${Object.keys(info.j?.aip ?? {}).join(",")} · wx beyond ${wx.filter((k) => !CLIENT_WEATHER_FIELDS.includes(k)).join(",")}`);
+    ok(!/checkedBy|checked_by|reviewedBy|limitations|important|"caa"|filesPath|pdfPath|"source"/.test(JSON.stringify({ ...info.j, notams: { ...(info.j?.notams ?? {}), data: undefined } })) && !/checkedBy|checked_by|reviewedBy/.test(info.text), "…with nothing of ops in it: no check marks, no limitations, no file paths");
+    const pdf = await fetch(`${B}/digital-wall/api/aip-pdf?icao=EVRA`, { headers: { cookie: cookieOf(s) }, redirect: "manual" }); const head = Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString("latin1");
+    const held = info.j?.aip?.available === true && info.j?.aip?.cached === true;
+    ok(held ? pdf.status === 200 && head === "%PDF-" : pdf.status === 404, held ? "the airport's own AD 2 PDF opens (we hold a copy)" : "we hold no AD 2 copy for it: the PDF answers 404 and no download is started", `${pdf.status} ${held ? head : ""}`);
+    const none = await wall("/api/aip-pdf?icao=ZZZZ"), bad8 = await wall("/api/airport-info?icao=EVRA%2F..");
+    ok(none.status === 404 && bad8.status === 400, "an airport we hold no PDF for answers 404; a code that is not one answers 400", `${none.status} ${bad8.status}`);
+    // nothing beyond them, with the switch on: writes, ops data, staff tools, the AIP library, the agent
+    const beyondWall = ["/api/timeline/limitations", "/api/limitations", "/api/important", "/api/caa", "/api/notam-check/today", "/api/fleet", "/api/operators", "/api/aircraft", "/api/alerts/rules", "/api/airports/search?q=EVRA", "/api/geo/airports", "/api/flight-services?flightNid=1", "/api/airport-info/EVRA", "/api/airport-lookup/x", "/api/aip-pdf/x"];
+    const bw = await Promise.all(beyondWall.map(wall));
+    ok(bw.every(notTheirs), "switch on: Limitations, Important, CAA, the NOTAM check, the fleet, operators, alert rules, the old airport search and a child of each new read stay 404", bw.map((r8, i) => `${beyondWall[i]} ${r8.status}`).filter((x) => !/ 404$/.test(x)).join(" · "));
+    const writes = await Promise.all([["POST", "/api/aip/send"], ["POST", "/api/airport-info?icao=EVRA"], ["PUT", "/api/airport-lookup?q=EVRA"], ["POST", "/api/notam-check/resync"], ["POST", "/api/aip-pdf?icao=EVRA"]].map(([m8, p8]) => wall(p8, { method: m8, headers: { "content-type": "application/json" }, body: "{}" })));
+    ok(writes.every(notTheirs), "…and no write opened with it: sending an AIP, a NOTAM resync, a POST to any of the three", writes.map((r8) => r8.status).join(" "));
+    const beyondPortal = ["/aip", "/aip/library", "/dashboard", "/agent", "/api/aip/resolve?icao=EVRA", "/api/notams?icao=EVRA", "/api/airports/search?q=EVRA", "/api/search?q=EVRA", "/client/airports/EVRA"];
+    const bp = await Promise.all(beyondPortal.map(async (p8) => [p8, (await get(p8)).status]));
+    const agent8 = await get("/agent/api/chat");
+    ok(bp.every(([, st8]) => st8 === 404) && agent8.status === 404, "…nor the portal's AIP library, airport page, NOTAM or search addresses, nor the agent", bp.filter(([, st8]) => st8 !== 404).map(([p8, st8]) => `${p8} ${st8}`).concat(agent8.status === 404 ? [] : [`agent ${agent8.status}`]).join(" · "));
+    // what the Airports page itself asks for, an airport opened
+    const { chromium } = await import("playwright");
+    const br8 = await chromium.launch(); const ctx8 = await br8.newContext({ viewport: { width: 1440, height: 900 } });
+    await ctx8.addCookies([{ name: cookieOf(s).split("=")[0], value: cookieOf(s).slice(cookieOf(s).indexOf("=") + 1), url: B }]);
+    const pg8 = await ctx8.newPage(); const asked8 = new Set(); const js8 = new Map();
+    pg8.on("response", async (res) => { if (/\.js(\?|$)/.test(res.url())) { try { js8.set(res.url(), await res.text()); } catch { /* gone */ } } }); pg8.on("request", (rq) => { const u8 = new URL(rq.url()); if (u8.origin === B) asked8.add(`${rq.method()} ${u8.pathname}`); });
+    await pg8.goto(`${B}/client/airports`, { waitUntil: "load" }); const fr8 = pg8.frameLocator("iframe[data-client-frame]");
+    await fr8.locator("[data-airport-search]").fill("EVRA", { timeout: 20000 }).catch(() => {}); await fr8.locator('[data-airport-row="EVRA"]').click({ timeout: 15000 }).catch(() => {});
+    await fr8.locator('[data-airport-view="EVRA"][data-state="ok"]').waitFor({ timeout: 30000 }).catch(() => {}); await pg8.waitForTimeout(800);
+    const seen8 = await fr8.locator('[data-airport-view="EVRA"]').innerText().catch(() => "");
+    ok(/EVRA/.test(seen8) && /Weather/i.test(seen8) && /NOTAMs in force/i.test(seen8) && await fr8.locator("[data-aip-open], [data-aip-none]").count() === 1, "the Airports page: EVRA searched and opened, with its weather, its NOTAMs and the AIP button", seen8.replace(/\s+/g, " ").slice(0, 120));
+    await br8.close();
+    const ALLOWED8 = /^(GET|HEAD) \/(client(\/(flights|account|settings|airports))?$|_next\/|api\/client\/(me|prefs)$|api\/auth\/keep$|digital-wall\/timeline(\/|$)|digital-wall\/api\/(user|users\/me|client\/view|display\/clocks|timeline\/flights|timeline\/aircraft|timeline\/sync-status|stream|phone\/prefs|airport-lookup|airport-info|aip-pdf)$)|^PUT \/digital-wall\/api\/phone\/prefs$|^POST \/digital-wall\/api\/ui-error$/;
+    const other8 = [...asked8].filter((a8) => !ALLOWED8.test(a8) && !/^(GET|HEAD) \/[^/]+\.(png|svg|ico|woff2?)$/.test(a8) && !/^(GET|HEAD) \/(icons|fonts)\//.test(a8));
+    ok([...asked8].some((a8) => a8 === "GET /digital-wall/api/airport-info") && other8.length === 0 && ![...asked8].some((a8) => isNeverPath(a8.slice(a8.indexOf(" ") + 1))), "…and it asked only for the frame, the client's own standing, and the three airport reads: no ops read, no portal airport or AIP address", other8.join(" · "));
+    // the bundle with the switch on: the Airports page's own chunks name no ops-only read and carry none of the staff menu
+    const own8 = [...js8].filter(([u8]) => !/\/digital-wall\/timeline\/assets\/index-[\w-]+\.js(\?|$)/.test(u8));
+    const bad8b = own8.flatMap(([u8, body8]) => [...neverPathsIn(body8), ...DEFS.filter((w) => body8.includes(w)), ...["/api/aip/send", "/api/notam-check", "/api/alerts", "/api/fleet", "/aip/library", "Mark checked"].filter((w) => body8.includes(w))].map((w) => `${u8.split("/").pop().replace(/\?.*$/, "")}: ${w}`));
+    ok(own8.length >= 3 && own8.some(([, body8]) => body8.includes("/api/airport-info")) && bad8b.length === 0, `the ${own8.length} scripts of the Airports page (the shared wall entry apart) name no ops-only read, no staff tool and none of the staff menu`, bad8b.slice(0, 6).join(" · "));
+    // off again: gone at once (after the scope's ten seconds)
+    await svc(`/rest/v1/clients?id=eq.${rowId}`, { method: "PATCH", body: JSON.stringify({ switches: ["flight_board", "weather"] }) });
+    await new Promise((r2) => setTimeout(r2, 11_000));
+    const offAgain = await Promise.all(READS.map(wall));
+    ok(offAgain.every(notTheirs) && (await get("/client/airports")).status === 404, "switched off again: all of it is 404 again", offAgain.map((r8) => r8.status).join(" "));
+  }
 } finally {
   if (rowId) await svc(`/rest/v1/clients?id=eq.${rowId}`, { method: "PATCH", body: JSON.stringify({ status: "removed", scope: [], switches: [], passenger_level: "off" }) }).catch(() => {});
   if (uid) await svc(`/auth/v1/admin/users/${uid}`, { method: "PUT", body: JSON.stringify({ app_metadata: { role: "client", is_approved: false, client_status: "removed" } }) }).catch(() => {});

@@ -39,14 +39,15 @@ const ck = (s) => `sb-${new URL(SB).hostname.split(".")[0]}-auth-token=base64-${
 // went on 2026-11-10.
 {
   const RETIRED_2026_11_15 = ["service_status", "notam_check_status", "limitations", "important", "caa"];
-  ok(SWITCH_KEYS.join(",") === "flight_board,weather,notams,radar,services" && !STARTING_SWITCHES.includes("services"), "switches: the five that exist are Flight board, Weather, NOTAM information, Flight radar, Service status (off for a new client)", SWITCH_KEYS.join(","));
+  ok(SWITCH_KEYS.join(",") === "flight_board,weather,notams,radar,services,airports" && !STARTING_SWITCHES.includes("services") && !STARTING_SWITCHES.includes("airports"), "switches: the six that exist are Flight board, Weather, NOTAM information, Flight radar, Service status and Airport search (the last two off for a new client)", SWITCH_KEYS.join(","));
+  ok(normaliseSwitches(["flight_board", "airport_search"]).join(",") === "flight_board" && normaliseSwitches(["flight_board", "airports"]).join(",") === "flight_board,airports", "switches: the retired airport_search does not turn the new Airport search on; its own key does");
   ok(RETIRED_SWITCH_KEYS.length === 7 && [...RETIRED_2026_11_15, "documents", "airport_search"].every((k) => RETIRED_SWITCH_KEYS.includes(k)), "switches: seven are retired (five on 2026-11-15, two on 2026-11-10)", RETIRED_SWITCH_KEYS.join(","));
   for (const k of RETIRED_2026_11_15) {
     const alone = normaliseSwitches([k]), withOthers = normaliseSwitches(["flight_board", "weather", k]);
     ok(alone.length === 0 && withOthers.join(",") === "flight_board,weather", `switches: normaliseSwitches drops ${k} (alone → nothing; beside real ones → only the real ones)`, `[${alone.join(",")}] [${withOthers.join(",")}]`);
   }
   const everything = normaliseSwitches(SWITCHES.map((x) => x.key));
-  ok(everything.join(",") === SWITCH_KEYS.join(","), "switches: every key ever known, saved together → the five that exist", everything.join(","));
+  ok(everything.join(",") === SWITCH_KEYS.join(","), "switches: every key ever known, saved together → the six that exist", everything.join(","));
   ok(STARTING_SWITCHES.every((k) => SWITCH_KEYS.includes(k)) && REQUIRED_SWITCHES.join(",") === "flight_board", "switches: a new client's starting set and the required switch name no retired one", `starting ${STARTING_SWITCHES.join(",")} · required ${REQUIRED_SWITCHES.join(",")}`);
 }
 
@@ -209,6 +210,18 @@ for (const svc of services) {
     lap(`${svc.name}, ${label}`);
     ok(leaks.length === 0, `${svc.name}, reached directly: every endpoint outside the ${label === "client" ? "client's allow-list" : "health probe"} refuses the ${label} (${walk.filter((e) => !e.public).length}${label === "client" ? " less the list" : ""})`, leaks.length ? `${leaks.length} answered: ${leaks.slice(0, 10).join(" | ")}` : "");
   }
+}
+// Airport search (2026-12-26): the three reads behind the switch. The walk above skipped them as the client's own (its
+// row holds every switch); here the switch is taken off the row and each must refuse, then it is put back and each answers.
+{
+  const AP = ["/digital-wall/api/airport-lookup?q=EVRA", "/digital-wall/api/airport-info?icao=EVRA", "/digital-wall/api/aip-pdf?icao=EVRA", "/client/airports"];
+  const setSw = async (keys) => { await svc(`/rest/v1/clients?user_id=eq.${clientUser.id}`, { method: "PATCH", body: JSON.stringify({ switches: keys }) }); await new Promise((r) => setTimeout(r, 11_000)); };   // the scope is cached ten seconds
+  await setSw(SWITCHES.map((x) => x.key).filter((k) => k !== "airports"));
+  const off = []; for (const p of AP) off.push(`${p.replace(/\?.*$/, "")} ${await via(C, "GET", p)}`);
+  ok(off.every((x) => / 404$/.test(x)), "Airport search off (every other switch on, the retired airport_search stored): the search, the airport, its AD 2 PDF and the Airports page all answer 404", off.join(" | "));
+  await setSw(SWITCHES.map((x) => x.key));
+  const on = []; for (const p of AP) on.push([p.replace(/\?.*$/, ""), await via(C, "GET", p)]);
+  ok(on.every(([p, st]) => st === 200 || (p.endsWith("/aip-pdf") && st === 404)), "Airport search on: the search, the airport and the Airports page answer 200; the PDF 200 when we hold a copy, else 404", on.map(([p, st]) => `${p} ${st}`).join(" | "));
 }
 const board = await via(C, "GET", "/digital-wall/api/timeline/flights?allOperators=true");
 ok(board === 200, "wall: the client's own flight board still answers (scoped by the wall)", board);

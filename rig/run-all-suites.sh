@@ -169,6 +169,7 @@ run airac-dates-check node rig/airac-dates-check.mjs
 run aip-refresh-check $E rig/aip-refresh-check.mjs
 run docs-shots-check node rig/docs-shots-check.mjs
 run wall/etd-move-check node rig/wall/etd-move-check.mjs   # the mock Leon moves a flight's time; the rig wall follows within one sync, earlier and later, nothing gone (2026-12-13)
+run wall/list-range-check node rig/wall/list-range-check.mjs   # Flights lists: Day, Week and All read the whole range (flights 3, 10 and 40 days ahead), the timeline keeps the wall's window (2026-12-26)
 run wall/access-check $E rig/wall/access-check.mjs
 run wall/browser-access $E rig/wall/browser-access.mjs
 run wall/console-theme-check $E rig/wall/console-theme-check.mjs

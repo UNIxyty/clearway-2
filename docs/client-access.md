@@ -17,6 +17,17 @@ NOTAM check, the OPS checklist, internal notes, who checked what, and every staf
   (`shared/service-status.mjs`, cut again in `digital-wall/lib/client-scope.mjs`): labels, one of three states,
   cleaned lines, permits by country, number and status. Never Leon's raw rows, a note, a six-digit request number
   or a hidden item. The old `service_status` key (the sync line) stays retired and does not turn it on.
+- **Airport search is a switch since 2026-12-26** (Client Access Bug Report 2), key `airports`, off for every client
+  until ops turn it on. With it a client reaches three wall reads and nothing else: `/api/airport-lookup` (any airport
+  by ICAO, IATA or name; four fields a row), `/api/airport-info` (nine fields: the weather cut to
+  `CLIENT_WEATHER_FIELDS`, the NOTAM answer as a flight's, two flags about the AD 2 PDF) and `/api/aip-pdf` (the
+  airport's own AD 2 PDF, only a copy we hold: a client's read never starts a download). Limits in the wall's client
+  block: 60 airports in ten minutes an account, "Fetch again" once per airport in ten minutes. The portal page is
+  `/client/airports` (the frame's Airports page, `opsboard-react/src/client/ClientAirports.jsx`); the phone app's
+  Airport info opens for a client only with the switch; an airport of a flight opens the same view. The retired
+  `airport_search` key stays retired and does not turn it on. Proven by `rig/client-allow-check.mjs` part 8,
+  `rig/client-scope-check.mjs` 3c, `rig/client-gate-check.mjs`, `rig/client-ui-check.mjs`,
+  `rig/mobile/phone-v3-client-check.mjs` part "airports" and the production walks.
 - **The aircraft picker in Admin › Clients lists each operator's whole Leon fleet** (the wall's `/api/fleet`, staff
   only), not only the aircraft with flights in the wall's window.
 - **Four switches were left on 2026-11-15** in Admin › Clients: Flight board (always on), Weather, NOTAM information and Flight radar.

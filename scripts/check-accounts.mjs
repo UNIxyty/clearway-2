@@ -33,7 +33,7 @@ async function listAll() {
 // what each role writes into app_metadata (check_role names it in `list`); the unknown one is a string no code knows
 const META = { user: {}, client: { role: "client", client_status: "approved" }, unknown: { role: "check-unplanned-role" } };
 
-async function make(role, check, mod = {}) {
+async function make(role, check, mod = {}, index = 0) {
   if (!ROLES.has(role)) throw new Error(`refused: a check account is never "${role}" (only: ${[...ROLES].join(", ")})`);
   const email = `check-${role}-${crypto.randomBytes(5).toString("hex")}@check.invalid`, password = crypto.randomBytes(24).toString("base64url");
   const r = await fetch(`${SB}/auth/v1/admin/users`, { method: "POST", headers: H, body: JSON.stringify({ email, password, email_confirm: true, app_metadata: { is_approved: true, check_account: true, check_role: role, ...META[role] }, user_metadata: { full_name: "Check account (synthetic)" } }) }); // metadata-ok: a display name for a synthetic account
@@ -43,7 +43,7 @@ async function make(role, check, mod = {}) {
     // the most a client can be (every switch the check names, the documents level), on a scope that matches nothing;
     // inserted directly, so no decision row is written and no email goes. If it cannot be made, the account goes too.
     // CHECK_CLIENT_OPERATOR (2026-11-12): a real operator id, for a counts-only probe of what a client of that operator is sent
-    const row = await fetch(`${SB}/rest/v1/clients`, { method: "POST", headers: { ...H, prefer: "return=minimal" }, body: JSON.stringify({ user_id: u.id, email, person_name: "Check account (synthetic)", company: "Check (synthetic)", kind: "operator", status: "approved", scope: [{ kind: "operator", value: process.env.CHECK_CLIENT_OPERATOR || "check-matches-nothing" }], switches: mod.CLIENT_SWITCHES ?? ["flight_board"], passenger_level: "documents", decided_at: new Date().toISOString() }) });
+    const row = await fetch(`${SB}/rest/v1/clients`, { method: "POST", headers: { ...H, prefer: "return=minimal" }, body: JSON.stringify({ user_id: u.id, email, person_name: "Check account (synthetic)", company: "Check (synthetic)", kind: "operator", status: "approved", scope: [{ kind: "operator", value: process.env.CHECK_CLIENT_OPERATOR || "check-matches-nothing" }], switches: mod.CLIENT_SWITCHES_FOR?.(index) ?? mod.CLIENT_SWITCHES ?? ["flight_board"], passenger_level: "documents", decided_at: new Date().toISOString() }) });
     if (!row.ok) { await fetch(`${SB}/auth/v1/admin/users/${u.id}`, { method: "DELETE", headers: H }); throw new Error(`the check client's row was not made (${row.status}); its account was removed`); }
   }
   await audit("check_account.created", email, { role, check });
@@ -74,7 +74,8 @@ const mod = await import(path.join(path.dirname(new URL(import.meta.url).pathnam
 const made = []; let failures = 0, cleanupFailed = false;
 const ok = (c, what, d = "") => { console.log(`${c ? "PASS" : "FAIL"}  ${what}${d !== "" ? `  · ${d}` : ""}`); if (!c) failures += 1; };
 try {
-  for (const role of mod.ROLES ?? ["user"]) made.push(await make(role, name, mod));
+  // CLIENT_SWITCHES_FOR(index) (2026-12-26): a check that needs a second client with fewer switches says which, by position
+  for (const [i, role] of (mod.ROLES ?? ["user"]).entries()) made.push(await make(role, name, mod, i));
   await mod.check({ base: BASE, accounts: made, ok });
 } catch (e) { ok(false, "the check ran", e.message); }
 finally {

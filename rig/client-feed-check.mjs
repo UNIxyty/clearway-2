@@ -89,7 +89,9 @@ try {
   // every client read that carries flights, walked as the client: exact fields, no never-key at any depth, the weather
   // rule, no word of the notes; aircraft rows are what names them
   const walkReads = async (tag, { notes = true } = {}) => {
-    const reads = ["/api/timeline/flights?allOperators=true", "/api/upcoming/flights", FEED, "/api/flights/data", "/api/timeline/aircraft", "/api/aircraft/schedule", `/api/flight-info?flightNid=${target.flight.flightNid}&oprId=${encodeURIComponent(target.oprId)}`];
+    // the Flights lists' longer read (2026-12-26): 60 days ahead, outside the wall's window; the same scope and field list
+    const far = new Date(Date.now() + 61 * 864e5).toISOString();
+    const reads = ["/api/timeline/flights?allOperators=true", `/api/timeline/flights?allOperators=true&list=true&from=${new Date(Date.now() - 864e5).toISOString()}&to=${far}`, "/api/upcoming/flights", FEED, "/api/flights/data", "/api/timeline/aircraft", "/api/aircraft/schedule", `/api/flight-info?flightNid=${target.flight.flightNid}&oprId=${encodeURIComponent(target.oprId)}`];
     let all = "";
     for (const p of reads) {
       const r = await wall(c, p); const fl = flightsIn(r.json); all += r.text;

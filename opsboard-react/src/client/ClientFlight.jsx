@@ -55,7 +55,7 @@ function TimesTable({ p }) {
 }
 
 const CAT_TOKEN = { VFR: 'success', MVFR: 'info', IFR: 'danger', LIFR: 'danger' };
-function Weather({ icao, role, w }) {
+export function Weather({ icao, role, w }) {
   if (!w || w.error) return <div className="cwc-wx" data-card="weather"><div className="cwc-wx-head"><span className="cwc-icao">{icao}</span><span className="cwc-role">{role}</span></div><p className="cwc-muted">{w?.error || 'No weather on file for this airport right now.'}</p></div>;
   const rows = [
     ['Wind', w.windDegrees != null ? `${String(w.windDegrees).padStart(3, '0')}° ${w.windSpeedKts ?? '—'} kt${w.windGustKts ? ` G${w.windGustKts}` : ''}` : '—'],
@@ -80,7 +80,7 @@ function Weather({ icao, role, w }) {
 // ops' keyword colours on the NOTAM text: trigger words in the alert categories' shipped colours (a client cannot read
 // ops' live rules), weather words in the weather colours (shared/wx-keywords.mjs)
 const NOTAM_COLOURS = (text) => wxHtml(text, { kind: 'notam' });
-function Notams({ icao, payload }) {
+export function Notams({ icao, payload }) {
   const prepared = useMemo(() => (payload?.ok ? prepareNotams(payload.data?.notams || payload.notams || []) : null), [payload]);
   if (!payload) return null;
   if (!payload.ok) return <p className="cwc-muted">NOTAMs for {icao} could not be read right now.</p>;
@@ -110,7 +110,7 @@ function Passengers({ p }) {
 const SERVICE_TONE = { text: 'var(--cw-text)', body: 'var(--cw-text-body)', muted: 'var(--cw-text-muted)', faint: 'var(--cw-text-muted)', line: 'var(--cw-divider)', ok: 'var(--cw-success-text)', warn: 'var(--cw-warning-text)', bad: 'var(--cw-danger-text)', mono: "'IBM Plex Mono', monospace" };
 
 /** The body: the same sections on a desk panel and a phone page. `p` is the pill's flight record (timelineApi.mapFlight). */
-export default function ClientFlightBody({ p, me, names = {}, info, extraTop = null, afterTop = null }) {
+export default function ClientFlightBody({ p, me, names = {}, info, extraTop = null, afterTop = null, onAirport = null }) {
   const sw = me?.switches || [];
   const on = (k) => sw.includes(k);
   const canc = p.status === 'cancelled';
@@ -128,9 +128,10 @@ export default function ClientFlightBody({ p, me, names = {}, info, extraTop = n
       {afterTop}
       {canc && <div className="cwc-note is-cancelled" data-card="cancelled"><Icon name="circle-slash" className="cwc-note-icon" /><span>This flight was cancelled. It stays here for 7 days so you can see what was planned.</span></div>}
       <div className="cwc-route" data-card="route">
-        <span><b>{p.dep}</b><small>{names[p.dep] || ''}</small></span>
+        {/* with the Airport search switch the two codes open the airport (2026-12-26); without it they are words */}
+        <span>{onAirport && on('airports') && p.dep ? <button type="button" className="cwc-ap" onClick={() => onAirport(p.dep)} data-open-airport={p.dep} aria-label={`Weather, NOTAMs and AIP page of ${p.dep}`}><b>{p.dep}</b></button> : <b>{p.dep}</b>}<small>{names[p.dep] || ''}</small></span>
         <span className="cwc-arrow" aria-hidden><Icon name="arrow-right" /></span>
-        <span className="is-right"><b>{p.arr}</b><small>{names[p.arr] || ''}</small></span>
+        <span className="is-right">{onAirport && on('airports') && p.arr ? <button type="button" className="cwc-ap" onClick={() => onAirport(p.arr)} data-open-airport={p.arr} aria-label={`Weather, NOTAMs and AIP page of ${p.arr}`}><b>{p.arr}</b></button> : <b>{p.arr}</b>}<small>{names[p.arr] || ''}</small></span>
       </div>
       <section><h3>Times (UTC)</h3><TimesTable p={p} /></section>
       {!canc && on('weather') && (

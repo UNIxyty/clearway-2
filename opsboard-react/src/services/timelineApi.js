@@ -167,7 +167,9 @@ function mapAircraft(group) {
 // `limitations: false` (a client's pages, 2026-11-15): the limitations list is ops' own and is not asked for at all —
 // the read does not exist on a client's account, and asking left a 404 in the log at every reload.
 // `daysAhead` (the phone's Flights list, 2026-12-13): how many days after today the window reaches. 3 everywhere else.
-export async function fetchTimelineAircraft({ refresh = true, limitations = true, daysAhead = 3 } = {}) {
+// `list` (2026-12-26): the Flights lists ask for every flight of the range; without it the wall answers only what its
+// own visibility window holds (about 17 h ahead), which is right for a timeline and wrong for a list of days.
+export async function fetchTimelineAircraft({ refresh = true, limitations = true, daysAhead = 3, list = false } = {}) {
   const now = new Date();
   const ahead = Number.isFinite(daysAhead) ? Math.max(1, Math.min(60, Math.round(daysAhead))) : 3;
   // Ops window: 1 day before through next 3 days.
@@ -180,6 +182,7 @@ export async function fetchTimelineAircraft({ refresh = true, limitations = true
     refresh: refresh ? 'true' : 'false',
     from: from.toISOString(),
     to: to.toISOString(),
+    ...(list ? { list: 'true' } : {}),
   });
 
   const payload = await fetchJson(`/api/timeline/flights?${query.toString()}`, "Couldn't load the flights.");

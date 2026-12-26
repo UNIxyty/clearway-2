@@ -226,7 +226,7 @@ async function typeWord(page, locator, word, what) {
   // what the server tells the page
   const list = await fetch(`${B}/api/admin/clients`, { headers: { cookie: adminCookie } }); const listed = await list.json().catch(() => ({}));
   const offered = (listed.catalogue?.switches ?? []).map((x) => x.key);
-  ok(list.status === 200 && offered.join(",") === SWITCH_KEYS.join(",") && SWITCH_KEYS.length === 5, "server: the page is offered the five switches that exist (Service status since 2026-12-13) and no retired one", `${list.status} ${offered.join(",")}`);
+  ok(list.status === 200 && offered.join(",") === SWITCH_KEYS.join(",") && SWITCH_KEYS.length === 6, "server: the page is offered the six switches that exist (Service status since 2026-12-13, Airport search since 2026-12-26) and no retired one", `${list.status} ${offered.join(",")}`);
   { // the aircraft picker's list (2026-12-14): each operator's WHOLE Leon fleet, not only the aircraft with flights
     const catR = await fetch(`${B}/api/admin/clients/catalogue`, { headers: { cookie: adminCookie } }); const catJ = await catR.json().catch(() => ({}));
     const fleetR = await fetch(`${B}/digital-wall/api/fleet`, { headers: { cookie: adminCookie, authorization: `Bearer ${admin.access_token}` } }); const fleetJ = await fleetR.json().catch(() => ({}));
@@ -255,14 +255,17 @@ async function typeWord(page, locator, word, what) {
   if (there) {
     await settled(page);
     const dots = await row.locator(".cl-approved-wide-grid").evaluate((el) => ({ n: el.children.length, label: el.getAttribute("aria-label"), titles: [...el.children].map((c) => c.getAttribute("title")).join(" | "), cols: getComputedStyle(el).gridTemplateColumns.split(" ").length, shown: getComputedStyle(el).display })).catch(() => null);
-    ok(dots?.n === 5 && dots.label === "2 of 5 switches" && (dots.shown === "none" || dots.cols === 5), "switches: the row draws five dots, one per switch that exists, and says “2 of 5 switches”", JSON.stringify(dots));
+    ok(dots?.n === 6 && dots.label === "2 of 6 switches" && (dots.shown === "none" || dots.cols === 6), "switches: the row draws six dots, one per switch that exists, and says “2 of 6 switches”", JSON.stringify(dots));
     const head = await page.locator(".cl-approved-head span.grid").evaluate((el) => [...el.children].map((c) => c.getAttribute("title")).join(" | ")).catch(() => "");
-    ok(head === "Flight board | Weather | NOTAM information | Flight radar | Service status", "switches: the table's heading has the five icons, in order", head);
+    ok(head === "Flight board | Weather | NOTAM information | Flight radar | Service status | Airport search", "switches: the table's heading has the six icons, in order", head);
     await row.locator("[data-change]").click();
     const ed = page.locator(`[data-client-editor="${approvedRow.id}"]`); await ed.waitFor({ timeout: 10000 }).catch(() => {});
     const shown = await ed.locator("[role=switch][data-switch]").evaluateAll((els) => els.map((e) => `${e.getAttribute("data-switch")}=${e.getAttribute("aria-checked")}`));
-    ok(shown.join(",") === "flight_board=true,weather=true,notams=false,radar=false,services=false", "switches: the editor shows the five switches and no other; the stored retired ones are not on, and the old service_status key does not turn Service status on", shown.join(","));
+    ok(shown.join(",") === "flight_board=true,weather=true,notams=false,radar=false,services=false,airports=false", "switches: the editor shows the six switches and no other; the stored retired ones are not on, and the old service_status and airport_search keys turn neither Service status nor Airport search on", shown.join(","));
     const edText = await ed.innerText().catch(() => "");
+    // Airport search (2026-12-26): last, next to Service status, off, with its line
+    const apRow = await ed.locator('[role=switch][data-switch="airports"]').evaluate((e) => (e.closest("label, li, div")?.textContent ?? e.parentElement?.textContent ?? "").replace(/\s+/g, " ")).catch(() => "");
+    ok(/Airport search/.test(edText) && /Search any airport and see its weather, NOTAMs and AIP page\./.test(edText), "switches: Airport search is in the editor with its line “Search any airport and see its weather, NOTAMs and AIP page.”", apRow.slice(0, 120));
     const named = RETIRED_LABELS.filter((l) => edText.includes(l));
     ok(edText.length > 0 && named.length === 0 && !/\bREFERENCE\b/.test(edText), "switches: the editor names no retired switch and has no empty REFERENCE group", `${named.join(", ")}${/\bREFERENCE\b/.test(edText) ? " · REFERENCE heading" : ""}`);
     // the decision log keeps the words of old decisions

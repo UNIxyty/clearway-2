@@ -341,6 +341,9 @@ try {
     ok(j?.prefs?.start === "flights", "the client's start page is saved before the phone is opened (no set-up steps in the way)", r ? r.status : "no answer");
   }
   const feedNids = new Set(recs.map((r) => String(r.flight.flightNid)));
+  // the phone's Flights list has its own longer read (list=true, 2026-12-26): the client's own answer to it, whose
+  // scope and fields are checked with the other reads above, counts as their feed too
+  { const far = (await wall(c, `/api/timeline/flights?allOperators=true&list=true&from=${new Date(Date.now() - 864e5).toISOString()}&to=${new Date(Date.now() + 62 * 864e5).toISOString()}`)).json; for (const g of far?.aircraft ?? []) for (const f of g.flights ?? []) feedNids.add(String(f.flightNid)); }
   const grantedOps = new Set(ops.map((o) => String(o).toLowerCase()));
   for (const theme of ["light", "dark"]) {
     const { ctx, page, given, asked, sentTo, addr, drawn } = await openPhone(theme); const tag = `client flight ${theme} 390 (phone app), every switch`;

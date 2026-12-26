@@ -28,7 +28,7 @@ export function AirportView({ icao, known = null, onRead, onBack = null }) {
     setSt({ state: 'loading', data: null, error: '' }); setAgain({ busy: false, said: '' });
     getJson(`/api/airport-info?icao=${encodeURIComponent(icao)}`)
       .then((d) => { if (alive.current) { setSt({ state: 'ok', data: d, error: '' }); onRead?.(d); } })
-      .catch((e) => { if (alive.current) setSt({ state: 'failed', data: null, error: e.status === 429 ? e.message : `Weather and NOTAMs for ${icao} could not be read right now.` }); });
+      .catch((e) => { if (alive.current) setSt({ state: 'failed', data: null, error: e.status === 429 ? 'That is a lot of airports in a short time. Try again in a few minutes.' : `Weather and NOTAMs for ${icao} could not be read right now.` }); });
   }, [icao, onRead]);
   useEffect(() => { load(); }, [load]);
   const fetchAgain = async () => {

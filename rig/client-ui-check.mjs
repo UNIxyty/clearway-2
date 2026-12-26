@@ -221,6 +221,17 @@ const markCutHours = (page) => frameDoc(page)?.evaluate(() => {
     const clips = getComputedStyle(row).overflowX !== "visible"; const box = row.getBoundingClientRect();
     for (const t of row.querySelectorAll("[data-hour-ms]")) { const r = (t.querySelector("span") || t).getBoundingClientRect(); t.toggleAttribute("data-rig-cut", clips && (r.left < box.left || r.right > box.right)); }
   }
+  // A callsign that has slid behind the aircraft column is cut by that column, as on the ops wall (2026-12-26: "TST102"
+  // behind "LY-TST" 40 min after the rig's flights start): it is not on screen there and covers nothing. A label whose
+  // left end is covered by another element is marked; one really drawn over the column is on top, and is still found.
+  for (const t of document.querySelectorAll("[data-ops-timeline] [data-board] [data-fid], [data-ops-timeline] [data-board] [data-callsign]")) {
+    for (const e of [t, ...t.querySelectorAll("*")]) {
+      if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+      const r = e.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
+      const top = document.elementFromPoint(r.left + 2, r.top + r.height / 2);
+      e.toggleAttribute("data-rig-cut", Boolean(top) && top !== e && !e.contains(top) && !top.contains(e));
+    }
+  }
 }).catch(() => {});
 // the hour row: a label lies level wherever its column has room for the word (48 px and up), in a size a person can
 // read, inside its own column. (Narrower columns keep the Board's upright labels.)
